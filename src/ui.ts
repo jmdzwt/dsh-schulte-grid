@@ -1,0 +1,1100 @@
+import styles from './styles.css';
+import {
+  DAILY_GOALS,
+  DIFFICULTIES,
+  PREP_OPTIONS,
+  TIMED_DURATIONS,
+  createInitialState,
+  dispatch,
+} from './engine';
+import type {
+  DailyGoal,
+  Difficulty,
+  EngineAction,
+  EngineConfig,
+  EngineEnv,
+  Mode,
+  PrepSeconds,
+  SessionResult,
+  TimedDuration,
+} from './engine';
+import {
+  addManualGroup,
+  applySessionResult,
+  chronoKey,
+  clearData,
+  computeStats,
+  createDefaultData,
+  exportData,
+  isValidDateKey,
+  loadData,
+  saveData,
+  timedKey,
+  toDateKey,
+} from './storage';
+import type { BestRecord, BucketKey, Settings, StorageLike, StoredData } from './storage';
+
+export interface MountOptions {
+  storage?: StorageLike;
+  env?: EngineEnv;
+}
+
+const CLEAR_BUTTON_LABEL = '清空数据（需二次确认）';
+
+function createEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className !== undefined) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function setText(node: Element, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function formatMs(ms: number): string {
+  return `${(Math.max(0, ms) / 1000).toFixed(2)} 秒`;
+}
+
+function formatClock(ms: number): string {
+  const clamped = Math.max(0, ms);
+  const totalSeconds = clamped / 1000;
+  if (totalSeconds >= 60) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds - minutes * 60;
+    return `${minutes}:${seconds.toFixed(1).padStart(4, '0')}`;
+  }
+  return `${totalSeconds.toFixed(1)} 秒`;
+}
+
+function formatRoundAverage(ms: number | null): string {
+  return ms === null ? '—' : formatMs(ms);
+}
+
+function formatPercent(value: number | null): string {
+  if (value === null) return '—';
+  const percent = value * 100;
+  return `${Number.isInteger(percent) ? String(percent) : percent.toFixed(1)}%`;
+}
+
+function formatDateTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${toDateKey(date)} ${hh}:${mm}`;
+}
+
+function formatBestValue(record: BestRecord | undefined, mode: Mode): string {
+  if (!record || record.mode !== mode) return '—';
+  if (record.mode === 'chrono') return formatMs(record.timeMs);
+  return `${record.rounds} 轮 · 正确率 ${formatPercent(record.accuracy)} · 平均每轮 ${formatRoundAverage(record.averageRoundTimeMs)}`;
+}
+
+function configFromSettings(settings: Settings): EngineConfig {
+  return {
+    mode: settings.mode,
+    difficulty: settings.difficulty,
+    timedDuration: settings.timedDuration,
+    prepSeconds: settings.prepSeconds,
+  };
+}
+
+function intensityForGroups(groups: number): 0 | 1 | 2 | 3 {
+  if (groups <= 0) return 0;
+  if (groups === 1) return 1;
+  if (groups === 2) return 2;
+  return 3;
+}
+
+function readDifficulty(value: string): Difficulty | null {
+  const parsed = Number(value);
+  return (DIFFICULTIES as readonly number[]).includes(parsed) ? (parsed as Difficulty) : null;
+}
+
+function readDuration(value: string): TimedDuration | null {
+  const parsed = Number(value);
+  return (TIMED_DURATIONS as readonly number[]).includes(parsed) ? (parsed as TimedDuration) : null;
+}
+
+function readPrep(value: string): PrepSeconds | null {
+  const parsed = Number(value);
+  return (PREP_OPTIONS as readonly number[]).includes(parsed) ? (parsed as PrepSeconds) : null;
+}
+
+function readDailyGoal(value: string): DailyGoal | null {
+  const parsed = Number(value);
+  return (DAILY_GOALS as readonly number[]).includes(parsed) ? (parsed as DailyGoal) : null;
+}
+
+/**
+ * Mount the full Schulte-grid panel into the empty container handed over by
+ * dsh-sidebar-suite. Returns a cleanup function that stops every timer and
+ * removes every listener it created.
+ */
+export function mountSchulteGrid(container: HTMLElement, options: MountOptions = {}): () => void {
+  const storage = options.storage ?? window.localStorage;
+  const env: EngineEnv = options.env ?? { rng: Math.random, now: () => Date.now() };
+  const loadOutcome = loadData(storage, env.now());
+  let data: StoredData = loadOutcome.data;
+  let loadMessage: string | null = null;
+  if (loadOutcome.error !== null) {
+    if (loadOutcome.recovered) {
+      const backupPart =
+        loadOutcome.backupKey !== null ? `（原数据备份键：${loadOutcome.backupKey}）` : '';
+      loadMessage = `本地数据读取失败，已备份原数据并恢复默认：${loadOutcome.error}${backupPart}`;
+    } else {
+      loadMessage = `本地数据读取失败：${loadOutcome.error}`;
+    }
+  }
+  let actionMessage: string | null = null;
+  let saveFailed = false;
+  let state = createInitialState(configFromSettings(data.settings), env.rng);
+
+  const initialDate = new Date(env.now());
+  let calendarYear = initialDate.getFullYear();
+  let calendarMonth = initialDate.getMonth();
+  let selectedDate: string | null = toDateKey(initialDate);
+  let clearArmed = false;
+  let disposed = false;
+
+  // DOM scaffolding ---------------------------------------------------------
+  const root = createEl('div', 'schulte-grid');
+  root.setAttribute('data-schulte-grid', '');
+  const styleEl = createEl('style');
+  styleEl.setAttribute('data-schulte-grid-style', '');
+  styleEl.textContent = styles;
+  container.append(styleEl, root);
+
+  const noticeEl = createEl('p', 'sg-notice');
+  noticeEl.setAttribute('role', 'alert');
+  root.append(noticeEl);
+
+  const headerEl = createEl('header', 'sg-header');
+  const titleEl = createEl('h2', 'sg-title', '舒尔特方格');
+  const subtitleEl = createEl('p', 'sg-subtitle', '专注力训练 · 所有数据只保存在本机');
+  headerEl.append(titleEl, subtitleEl);
+  root.append(headerEl);
+
+  const fieldsEl = createEl('div', 'sg-fields');
+  fieldsEl.setAttribute('role', 'group');
+  fieldsEl.setAttribute('aria-label', '训练设置');
+  function field(labelText: string): { wrapper: HTMLLabelElement; text: HTMLSpanElement } {
+    const wrapper = createEl('label', 'sg-field');
+    const text = createEl('span', undefined, labelText);
+    wrapper.append(text);
+    return { wrapper, text };
+  }
+
+  const modeField = field('模式');
+  const modeSelect = createEl('select', 'sg-select');
+  modeSelect.setAttribute('aria-label', '训练模式');
+  const modeOptions: Array<[Mode, string]> = [
+    ['chrono', '正计时'],
+    ['timed', '倒计时'],
+  ];
+  for (const [value, label] of modeOptions) {
+    const option = createEl('option', undefined, label);
+    option.value = value;
+    modeSelect.append(option);
+  }
+  modeField.wrapper.append(modeSelect);
+  fieldsEl.append(modeField.wrapper);
+
+  const difficultyField = field('难度');
+  const difficultySelect = createEl('select', 'sg-select');
+  difficultySelect.setAttribute('aria-label', '方格难度');
+  for (const value of DIFFICULTIES) {
+    const option = createEl('option', undefined, `${value}×${value}`);
+    option.value = String(value);
+    difficultySelect.append(option);
+  }
+  difficultyField.wrapper.append(difficultySelect);
+  fieldsEl.append(difficultyField.wrapper);
+
+  const durationField = field('时长');
+  const durationSelect = createEl('select', 'sg-select');
+  durationSelect.setAttribute('aria-label', '倒计时时长');
+  for (const value of TIMED_DURATIONS) {
+    const option = createEl('option', undefined, `${value} 秒`);
+    option.value = String(value);
+    durationSelect.append(option);
+  }
+  durationField.wrapper.append(durationSelect);
+  fieldsEl.append(durationField.wrapper);
+
+  const prepField = field('准备倒计时');
+  const prepSelect = createEl('select', 'sg-select');
+  prepSelect.setAttribute('aria-label', '开始前准备倒计时');
+  for (const value of PREP_OPTIONS) {
+    const option = createEl('option', undefined, value === 0 ? '关闭' : `${value} 秒`);
+    option.value = String(value);
+    prepSelect.append(option);
+  }
+  prepField.wrapper.append(prepSelect);
+  fieldsEl.append(prepField.wrapper);
+  root.append(fieldsEl);
+
+  const summaryEl = createEl('section', 'sg-summary');
+  summaryEl.setAttribute('aria-label', '今日概览');
+  function summaryItem(labelText: string): { item: HTMLDivElement; value: HTMLElement } {
+    const item = createEl('div', 'sg-summary__item');
+    const label = createEl('span', 'sg-summary__label', labelText);
+    const value = createEl('strong', 'sg-summary__value', '—');
+    item.append(label, value);
+    summaryEl.append(item);
+    return { item, value };
+  }
+  const bestNowItem = summaryItem('当前最佳');
+  const todayProgressItem = summaryItem('今日进度');
+  const streakItem = summaryItem('连续打卡');
+  root.append(summaryEl);
+
+  // Clicking the item itself does nothing; keep the unused binding explicit.
+  void bestNowItem;
+  void todayProgressItem;
+  void streakItem;
+
+  const trainEl = createEl('section', 'sg-train');
+  trainEl.setAttribute('aria-label', '训练区');
+  const metaEl = createEl('div', 'sg-meta');
+  const metaDifficultyEl = createEl('span');
+  const metaModeEl = createEl('span');
+  const metaTimerEl = createEl('span', 'sg-meta__timer');
+  const metaTimerLabelEl = createEl('span');
+  const metaTimerValueEl = createEl('strong');
+  metaTimerEl.append(metaTimerLabelEl, document.createTextNode(' '), metaTimerValueEl);
+  metaEl.append(metaDifficultyEl, metaModeEl, metaTimerEl);
+
+  const targetEl = createEl('p', 'sg-target');
+  const targetLabelEl = createEl('span', undefined, '下一个数字');
+  const targetValueEl = createEl('strong', undefined, '—');
+  targetEl.append(targetLabelEl, targetValueEl);
+
+  const boardWrapEl = createEl('div', 'sg-board-wrap');
+  const boardEl = createEl('div', 'sg-board');
+  boardEl.setAttribute('role', 'group');
+  boardEl.setAttribute('aria-label', '数字方格');
+  const overlayEl = createEl('div', 'sg-overlay');
+  overlayEl.setAttribute('aria-live', 'polite');
+  boardWrapEl.append(boardEl, overlayEl);
+
+  const statusEl = createEl('p', 'sg-status');
+  statusEl.setAttribute('aria-live', 'polite');
+  const hintEl = createEl('p', 'sg-hint');
+  hintEl.setAttribute('role', 'status');
+  hintEl.setAttribute('aria-live', 'polite');
+
+  const actionsEl = createEl('div', 'sg-actions');
+  const primaryBtn = createEl('button', 'sg-btn sg-btn--primary');
+  primaryBtn.type = 'button';
+  const restartBtn = createEl('button', 'sg-btn', '重新开始');
+  restartBtn.type = 'button';
+  restartBtn.setAttribute('aria-label', '重新开始训练（当前这组不记成绩）');
+  const cancelBtn = createEl('button', 'sg-btn', '取消');
+  cancelBtn.type = 'button';
+  cancelBtn.setAttribute('aria-label', '取消本次准备（不记成绩）');
+  actionsEl.append(primaryBtn, restartBtn, cancelBtn);
+  trainEl.append(metaEl, targetEl, boardWrapEl, statusEl, hintEl, actionsEl);
+  root.append(trainEl);
+
+  const statsPanel = createEl('section', 'sg-panel');
+  statsPanel.setAttribute('aria-label', '打卡统计');
+  statsPanel.append(createEl('h3', undefined, '打卡统计'));
+  const tilesEl = createEl('div', 'sg-tiles');
+  type TileKey =
+    'today' | 'status' | 'current' | 'longest' | 'maxDay' | 'totalDays' | 'totalGroups';
+  const tileValues: Record<TileKey, HTMLElement> = {
+    today: createEl('span'),
+    status: createEl('span'),
+    current: createEl('span'),
+    longest: createEl('span'),
+    maxDay: createEl('span'),
+    totalDays: createEl('span'),
+    totalGroups: createEl('span'),
+  };
+  function tile(labelText: string, key: TileKey): HTMLDivElement {
+    const item = createEl('div', 'sg-tile');
+    const label = createEl('span', 'sg-tile__label', labelText);
+    const value = tileValues[key];
+    value.className = 'sg-tile__value';
+    item.append(label, value);
+    tilesEl.append(item);
+    return item;
+  }
+  tile('今日完成', 'today');
+  tile('今日状态', 'status');
+  tile('当前连续', 'current');
+  tile('最长连续', 'longest');
+  tile('单日最多', 'maxDay');
+  tile('总训练天数', 'totalDays');
+  tile('总训练组数', 'totalGroups');
+  statsPanel.append(tilesEl);
+  root.append(statsPanel);
+
+  const bestPanel = createEl('section', 'sg-panel');
+  bestPanel.setAttribute('aria-label', '最佳记录');
+  bestPanel.append(createEl('h3', undefined, '最佳记录'));
+  const allBestDetails = createEl('details');
+  const allBestSummary = createEl('summary', undefined, '全部最佳记录（21 项）');
+  allBestDetails.append(allBestSummary);
+  const allBestWrap = createEl('div', 'sg-table-wrap');
+  const allBestTable = createEl('table', 'sg-table');
+  const allBestHead = createEl('thead');
+  const allBestHeadRow = createEl('tr');
+  for (const heading of ['难度', '模式 / 时长', '最佳成绩']) {
+    const th = createEl('th');
+    th.scope = 'col';
+    th.textContent = heading;
+    allBestHeadRow.append(th);
+  }
+  allBestHead.append(allBestHeadRow);
+  const allBestBody = createEl('tbody');
+  allBestTable.append(allBestHead, allBestBody);
+  allBestWrap.append(allBestTable);
+  allBestDetails.append(allBestWrap);
+  bestPanel.append(allBestDetails);
+  root.append(bestPanel);
+
+  const recentPanel = createEl('section', 'sg-panel');
+  recentPanel.setAttribute('aria-label', '最近成绩');
+  recentPanel.append(createEl('h3', undefined, '最近成绩'));
+  const recentCaptionEl = createEl('p', 'sg-caption');
+  const recentListEl = createEl('ol', 'sg-recent');
+  const recentEmptyEl = createEl('p', 'sg-empty', '当前配置还没有训练记录。');
+  recentPanel.append(recentCaptionEl, recentListEl, recentEmptyEl);
+  root.append(recentPanel);
+
+  const calendarDetails = createEl('details', 'sg-panel');
+  calendarDetails.append(createEl('summary', undefined, '月历热力图与打卡'));
+  const calendarBody = createEl('div');
+  const calendarNavEl = createEl('div', 'sg-cal__nav');
+  const prevMonthBtn = createEl('button', 'sg-btn sg-btn--small', '上个月');
+  prevMonthBtn.type = 'button';
+  prevMonthBtn.setAttribute('aria-label', '上一个月');
+  const monthLabelEl = createEl('strong', 'sg-cal__month');
+  const nextMonthBtn = createEl('button', 'sg-btn sg-btn--small', '下个月');
+  nextMonthBtn.type = 'button';
+  nextMonthBtn.setAttribute('aria-label', '下一个月');
+  const currentMonthBtn = createEl('button', 'sg-btn sg-btn--small', '回到本月');
+  currentMonthBtn.type = 'button';
+  currentMonthBtn.setAttribute('aria-label', '回到本月');
+  calendarNavEl.append(prevMonthBtn, monthLabelEl, nextMonthBtn, currentMonthBtn);
+  const weekdaysEl = createEl('div', 'sg-cal__weekdays');
+  for (const weekday of ['一', '二', '三', '四', '五', '六', '日']) {
+    const span = createEl('span', undefined, weekday);
+    span.setAttribute('aria-hidden', 'true');
+    weekdaysEl.append(span);
+  }
+  const calendarGridEl = createEl('div', 'sg-cal__grid');
+  calendarGridEl.setAttribute('role', 'group');
+  calendarGridEl.setAttribute('aria-label', '月历热力图');
+  const dayDetailEl = createEl('div', 'sg-day');
+  calendarBody.append(calendarNavEl, weekdaysEl, calendarGridEl, dayDetailEl);
+  calendarDetails.append(calendarBody);
+  root.append(calendarDetails);
+
+  const settingsDetails = createEl('details', 'sg-panel');
+  settingsDetails.append(createEl('summary', undefined, '设置与数据'));
+  const settingsContentEl = createEl('div', 'sg-settings');
+  const goalField = field('每日目标');
+  const goalSelect = createEl('select', 'sg-select');
+  goalSelect.setAttribute('aria-label', '每日目标组数');
+  for (const value of DAILY_GOALS) {
+    const option = createEl('option', undefined, `${value} 组`);
+    option.value = String(value);
+    goalSelect.append(option);
+  }
+  goalField.wrapper.append(goalSelect);
+  const makeupLabel = createEl('label', 'sg-check');
+  const makeupCheckbox = createEl('input');
+  makeupCheckbox.type = 'checkbox';
+  makeupCheckbox.setAttribute('aria-label', '允许手动补卡');
+  makeupLabel.append(makeupCheckbox, createEl('span', undefined, '允许手动补卡（只补过去日期）'));
+  const dataActionsEl = createEl('div', 'sg-data-actions');
+  const exportBtn = createEl('button', 'sg-btn', '导出 JSON');
+  exportBtn.type = 'button';
+  exportBtn.setAttribute('aria-label', '导出全部训练数据为 JSON 文件');
+  const clearBtn = createEl('button', 'sg-btn', CLEAR_BUTTON_LABEL);
+  clearBtn.type = 'button';
+  clearBtn.setAttribute('aria-label', '清空全部训练数据');
+  dataActionsEl.append(exportBtn, clearBtn);
+  const privacyEl = createEl(
+    'p',
+    'sg-privacy',
+    '隐私：全部数据仅保存在此浏览器的 localStorage，不联网、不上传；训练数据可通过上面的按钮导出。',
+  );
+  settingsContentEl.append(goalField.wrapper, makeupLabel, dataActionsEl, privacyEl);
+  settingsDetails.append(settingsContentEl);
+  root.append(settingsDetails);
+
+  // Runtime state -----------------------------------------------------------
+  let lastTickAt = env.now();
+  let tickTimer: number | null = null;
+  let hintTimer: number | null = null;
+  let clearTimer: number | null = null;
+  let revokeTimer: number | null = null;
+  let cellButtons: HTMLButtonElement[] = [];
+  let renderedGridSignature = '';
+  const wrongTimers = new Map<number, number>();
+
+  function todayKey(): string {
+    return toDateKey(env.now());
+  }
+
+  function currentBucketKey(): BucketKey {
+    const config = state.config;
+    return config.mode === 'chrono'
+      ? chronoKey(config.difficulty)
+      : timedKey(config.difficulty, config.timedDuration);
+  }
+
+  function renderNotice(): void {
+    const parts: string[] = [];
+    if (loadMessage !== null) parts.push(loadMessage);
+    if (saveFailed)
+      parts.push('本地保存失败，当前更改只保留在此页面，请检查浏览器存储空间或权限。');
+    if (actionMessage !== null) parts.push(actionMessage);
+    noticeEl.hidden = parts.length === 0;
+    setText(noticeEl, parts.join(' '));
+  }
+
+  function persist(): void {
+    const ok = saveData(storage, data);
+    saveFailed = !ok;
+    renderNotice();
+  }
+
+  function clearHint(): void {
+    if (hintTimer !== null) {
+      window.clearTimeout(hintTimer);
+      hintTimer = null;
+    }
+    setText(hintEl, '');
+  }
+
+  function showHint(message: string): void {
+    if (hintTimer !== null) window.clearTimeout(hintTimer);
+    setText(hintEl, message);
+    hintTimer = window.setTimeout(() => {
+      hintTimer = null;
+      if (!disposed) setText(hintEl, '');
+    }, 3000);
+  }
+
+  function renderTopSummary(): void {
+    const key = currentBucketKey();
+    const record = data.best[key];
+    const mode = state.config.mode;
+    setText(bestNowItem.value, record === undefined ? '暂无记录' : formatBestValue(record, mode));
+    const todayGroups = data.days[todayKey()]?.groups ?? 0;
+    const goal = data.settings.dailyGoal;
+    setText(
+      todayProgressItem.value,
+      `${todayGroups}/${goal} 组${todayGroups >= goal ? ' · 今日达标' : todayGroups > 0 ? ' · 已打卡' : ''}`,
+    );
+    const stats = computeStats(data.days, todayKey());
+    setText(streakItem.value, `${stats.currentStreak} 天`);
+  }
+
+  function renderTraining(): void {
+    const config = state.config;
+    const phase = state.phase;
+
+    setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
+    setText(metaModeEl, config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`);
+    setText(metaTimerLabelEl, config.mode === 'chrono' ? '用时' : '剩余');
+    const shownMs =
+      config.mode === 'chrono'
+        ? phase === 'finished' && state.result !== null
+          ? state.result.totalTimeMs
+          : state.totalActiveMs
+        : state.timeLeftMs;
+    setText(metaTimerValueEl, formatClock(shownMs));
+
+    setText(
+      targetValueEl,
+      phase === 'idle' ? '—' : phase === 'finished' ? '完成' : String(state.expected),
+    );
+
+    const signature = `${config.difficulty}:${state.grid.join(',')}`;
+    if (signature !== renderedGridSignature) {
+      renderedGridSignature = signature;
+      for (const timer of wrongTimers.values()) window.clearTimeout(timer);
+      wrongTimers.clear();
+      boardEl.textContent = '';
+      boardEl.style.setProperty('--sg-cols', String(config.difficulty));
+      boardEl.setAttribute('aria-label', `数字方格，${config.difficulty}×${config.difficulty}`);
+      const buttons: HTMLButtonElement[] = [];
+      for (const value of state.grid) {
+        const button = createEl('button', 'sg-cell');
+        button.type = 'button';
+        button.dataset.value = String(value);
+        button.textContent = String(value);
+        button.setAttribute('aria-label', `数字 ${value}`);
+        boardEl.append(button);
+        buttons.push(button);
+      }
+      cellButtons = buttons;
+    }
+
+    const interactive = phase === 'running';
+    if (interactive) boardEl.removeAttribute('inert');
+    else boardEl.setAttribute('inert', '');
+    for (const button of cellButtons) button.disabled = !interactive;
+
+    let overlayText = '';
+    if (phase === 'preparing') {
+      overlayText = `准备 ${Math.max(1, Math.ceil(state.prepRemainingMs / 1000))}`;
+    } else if (phase === 'paused' && state.pausedFrom === 'preparing') {
+      overlayText = `已暂停（准备剩 ${Math.max(1, Math.ceil(state.prepRemainingMs / 1000))} 秒）`;
+    } else if (phase === 'paused') {
+      overlayText = '已暂停';
+    }
+    overlayEl.hidden = overlayText === '';
+    setText(overlayEl, overlayText);
+
+    let statusText: string;
+    switch (phase) {
+      case 'idle':
+        statusText = '点击「开始」，按 1→N 的顺序依次点击数字。';
+        break;
+      case 'preparing':
+        statusText = '准备中，方格暂时不可点击。';
+        break;
+      case 'running':
+        if (config.mode === 'chrono') {
+          statusText = '按 1→N 的顺序依次点击数字。';
+        } else {
+          statusText = `已完成 ${state.roundRecords.length} 轮，继续加油。`;
+        }
+        break;
+      case 'paused':
+        statusText = '已暂停，点击「继续」恢复。';
+        break;
+      case 'finished': {
+        const result = state.result;
+        if (result === null) {
+          statusText = '本组已结束。';
+        } else if (result.mode === 'chrono') {
+          statusText = `完成！用时 ${formatMs(result.totalTimeMs)}，错误 ${result.errors} 次。`;
+        } else {
+          statusText = `时间到：${result.rounds} 轮，正确率 ${formatPercent(result.accuracy)}，平均每轮 ${formatRoundAverage(result.averageRoundTimeMs)}。`;
+        }
+        break;
+      }
+    }
+    setText(statusEl, statusText);
+
+    let primaryLabel: string;
+    let primaryAria: string;
+    if (phase === 'idle') {
+      primaryLabel = '开始';
+      primaryAria = '开始训练';
+    } else if (phase === 'preparing') {
+      primaryLabel = '取消';
+      primaryAria = '取消本次准备（不记成绩）';
+    } else if (phase === 'running') {
+      primaryLabel = '暂停';
+      primaryAria = '暂停训练';
+    } else if (phase === 'paused') {
+      primaryLabel = '继续';
+      primaryAria = '继续训练';
+    } else {
+      primaryLabel = '再来一组';
+      primaryAria = '再来一组';
+    }
+    setText(primaryBtn, primaryLabel);
+    primaryBtn.setAttribute('aria-label', primaryAria);
+    restartBtn.hidden = !(phase === 'preparing' || phase === 'running' || phase === 'paused');
+    restartBtn.disabled = restartBtn.hidden;
+    cancelBtn.hidden = !(phase === 'paused' && state.pausedFrom === 'preparing');
+    cancelBtn.disabled = cancelBtn.hidden;
+
+    renderTopSummary();
+  }
+
+  function renderControls(): void {
+    const config = state.config;
+    modeSelect.value = config.mode;
+    difficultySelect.value = String(config.difficulty);
+    durationSelect.value = String(config.timedDuration);
+    prepSelect.value = String(config.prepSeconds);
+    durationField.wrapper.hidden = config.mode !== 'timed';
+    goalSelect.value = String(data.settings.dailyGoal);
+    makeupCheckbox.checked = data.settings.manualMakeupEnabled;
+  }
+
+  function fillAllBestTable(): void {
+    allBestBody.textContent = '';
+    for (const difficulty of DIFFICULTIES) {
+      const chronoRow = createEl('tr');
+      const difficultyCell = createEl('td');
+      difficultyCell.rowSpan = 1 + TIMED_DURATIONS.length;
+      difficultyCell.textContent = `${difficulty}×${difficulty}`;
+      const modeCell = createEl('td');
+      modeCell.textContent = '正计时';
+      const valueCell = createEl('td', 'sg-num');
+      valueCell.textContent = formatBestValue(data.best[chronoKey(difficulty)], 'chrono');
+      chronoRow.append(difficultyCell, modeCell, valueCell);
+      allBestBody.append(chronoRow);
+
+      for (const duration of TIMED_DURATIONS) {
+        const row = createEl('tr');
+        const labelCell = createEl('td');
+        labelCell.textContent = `倒计时 ${duration} 秒`;
+        const timedValueCell = createEl('td', 'sg-num');
+        timedValueCell.textContent = formatBestValue(
+          data.best[timedKey(difficulty, duration)],
+          'timed',
+        );
+        row.append(labelCell, timedValueCell);
+        allBestBody.append(row);
+      }
+    }
+  }
+
+  function renderRecent(): void {
+    const key = currentBucketKey();
+    const config = state.config;
+    const label = `${config.difficulty}×${config.difficulty} · ${
+      config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`
+    }`;
+    setText(recentCaptionEl, `当前配置：${label}（最近 10 次，最新在前）`);
+    recentListEl.textContent = '';
+    const records = data.recent[key] ?? [];
+    recentEmptyEl.hidden = records.length > 0;
+    for (const item of records) {
+      const li = createEl('li');
+      const main = createEl(
+        'span',
+        undefined,
+        item.mode === 'chrono'
+          ? `${formatMs(item.totalTimeMs)} · 错误 ${item.errors} 次`
+          : `${item.rounds} 轮 · 正确率 ${formatPercent(item.accuracy)} · 平均每轮 ${formatRoundAverage(item.averageRoundTimeMs)}`,
+      );
+      const time = createEl('span', 'sg-recent__time', formatDateTime(item.at));
+      li.append(main, time);
+      recentListEl.append(li);
+    }
+  }
+
+  function renderStatsTiles(): void {
+    const today = todayKey();
+    const todayGroups = data.days[today]?.groups ?? 0;
+    const goal = data.settings.dailyGoal;
+    const stats = computeStats(data.days, today);
+    setText(tileValues.today, `${todayGroups}/${goal} 组`);
+    setText(
+      tileValues.status,
+      todayGroups >= goal ? '今日达标' : todayGroups > 0 ? '今日已打卡' : '今日未打卡',
+    );
+    setText(tileValues.current, `${stats.currentStreak} 天`);
+    setText(tileValues.longest, `${stats.longestStreak} 天`);
+    setText(tileValues.maxDay, `${stats.maxGroupsInDay} 组`);
+    setText(tileValues.totalDays, `${stats.totalDays} 天`);
+    setText(tileValues.totalGroups, `${stats.totalGroups} 组`);
+  }
+
+  const dayButtons = new Map<string, HTMLButtonElement>();
+
+  function updateCalendarSelection(): void {
+    for (const [date, button] of dayButtons) {
+      const selected = date === selectedDate;
+      button.classList.toggle('is-selected', selected);
+      button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+    }
+  }
+
+  function renderCalendar(): void {
+    dayButtons.clear();
+    calendarGridEl.textContent = '';
+    setText(monthLabelEl, `${calendarYear} 年 ${calendarMonth + 1} 月`);
+    const firstWeekday = new Date(calendarYear, calendarMonth, 1).getDay();
+    const leading = (firstWeekday + 6) % 7;
+    for (let i = 0; i < leading; i += 1) {
+      const blank = createEl('div', 'sg-cal__blank');
+      blank.setAttribute('aria-hidden', 'true');
+      calendarGridEl.append(blank);
+    }
+    const daysInMonth = new Date(calendarYear, calendarMonth + 1, 0).getDate();
+    const today = todayKey();
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const date = toDateKey(new Date(calendarYear, calendarMonth, day));
+      const groups = data.days[date]?.groups ?? 0;
+      const button = createEl('button', 'sg-cal__day');
+      button.type = 'button';
+      button.classList.add(`sg-cal__day--${intensityForGroups(groups)}`);
+      if (date === today) button.classList.add('is-today');
+      if (date === selectedDate) button.classList.add('is-selected');
+      button.dataset.date = date;
+      button.setAttribute('aria-label', `${date}，完成 ${groups} 组`);
+      button.setAttribute('aria-pressed', date === selectedDate ? 'true' : 'false');
+      button.append(
+        createEl('span', undefined, String(day)),
+        createEl('span', 'sg-cal__count', groups > 0 ? String(groups) : ''),
+      );
+      button.addEventListener('click', () => {
+        selectedDate = date;
+        updateCalendarSelection();
+        renderDayDetail();
+      });
+      calendarGridEl.append(button);
+      dayButtons.set(date, button);
+    }
+  }
+
+  function renderDayDetail(): void {
+    dayDetailEl.textContent = '';
+    if (selectedDate === null) {
+      dayDetailEl.append(createEl('p', 'sg-empty', '点击某个日期查看当天组数与最佳成绩。'));
+      return;
+    }
+    const date = selectedDate;
+    const day = data.days[date];
+    const groups = day?.groups ?? 0;
+    const manualGroups = day?.manualGroups ?? 0;
+    const today = todayKey();
+    dayDetailEl.append(
+      createEl('p', 'sg-day__title', `${date}${date === today ? '（今天）' : ''}`),
+      createEl(
+        'p',
+        'sg-day__summary',
+        `完成 ${groups} 组${manualGroups > 0 ? `（含补卡 ${manualGroups} 组）` : ''}`,
+      ),
+    );
+    const list = createEl('ul', 'sg-day__bests');
+    for (const difficulty of DIFFICULTIES) {
+      const chrono = day?.best[chronoKey(difficulty)];
+      const chronoText = chrono && chrono.mode === 'chrono' ? formatMs(chrono.timeMs) : '—';
+      const timedParts = TIMED_DURATIONS.map((duration) => {
+        const record = day?.best[timedKey(difficulty, duration)];
+        const text = record && record.mode === 'timed' ? `${record.rounds} 轮` : '—';
+        return `${duration} 秒 ${text}`;
+      });
+      const li = createEl('li');
+      li.append(
+        createEl('strong', undefined, `${difficulty}×${difficulty}`),
+        document.createTextNode(`正计时 ${chronoText} ｜ 倒计时 ${timedParts.join(' / ')}`),
+      );
+      list.append(li);
+    }
+    dayDetailEl.append(list);
+    if (data.settings.manualMakeupEnabled && isValidDateKey(date) && date < today) {
+      const makeupBtn = createEl('button', 'sg-btn sg-btn--small', '+1 组（补卡）');
+      makeupBtn.type = 'button';
+      makeupBtn.setAttribute('aria-label', `为 ${date} 补记一组训练`);
+      makeupBtn.addEventListener('click', () => {
+        const outcome = addManualGroup(data, date, todayKey());
+        if (outcome.added) {
+          data = outcome.data;
+          persist();
+          renderAll();
+        }
+      });
+      dayDetailEl.append(makeupBtn);
+    }
+  }
+
+  function renderStatistics(): void {
+    renderNotice();
+    renderStatsTiles();
+    fillAllBestTable();
+    renderRecent();
+    renderCalendar();
+    renderDayDetail();
+  }
+
+  function renderAll(): void {
+    if (disposed) return;
+    renderTraining();
+    renderControls();
+    renderStatistics();
+  }
+
+  // State transitions --------------------------------------------------------
+  function recordFinished(result: SessionResult): void {
+    const summary = applySessionResult(data, result);
+    data = summary.data;
+    persist();
+    if (summary.isNewBest) showHint('新纪录！已刷新当前最佳。');
+  }
+
+  function applyState(next: typeof state): void {
+    if (disposed || next === state) return;
+    const previous = state;
+    state = next;
+    if (state.phase === 'finished' && previous.phase !== 'finished' && state.result !== null) {
+      recordFinished(state.result);
+      renderAll();
+    } else {
+      renderTraining();
+    }
+  }
+
+  function commitAction(action: EngineAction): void {
+    if (disposed) return;
+    lastTickAt = env.now();
+    const next = dispatch(state, action, env);
+    lastTickAt = env.now();
+    if (next !== state) applyState(next);
+    else renderTraining();
+  }
+
+  function flushTick(): void {
+    if (disposed) return;
+    const now = env.now();
+    const delta = now - lastTickAt;
+    lastTickAt = now;
+    if ((state.phase === 'preparing' || state.phase === 'running') && delta > 0) {
+      applyState(dispatch(state, { type: 'TICK', deltaMs: delta }, env));
+    }
+  }
+
+  function performAction(action: EngineAction): void {
+    flushTick();
+    commitAction(action);
+  }
+
+  function performConfigAction(action: EngineAction): void {
+    flushTick();
+    if (disposed) return;
+    lastTickAt = env.now();
+    const next = dispatch(state, action, env);
+    lastTickAt = env.now();
+    data = {
+      ...data,
+      settings: {
+        ...data.settings,
+        mode: next.config.mode,
+        difficulty: next.config.difficulty,
+        timedDuration: next.config.timedDuration,
+        prepSeconds: next.config.prepSeconds,
+      },
+    };
+    if (next !== state) applyState(next);
+    persist();
+    renderAll();
+  }
+
+  function flashWrong(value: number): void {
+    const button = cellButtons.find((item) => item.dataset.value === String(value));
+    if (!button) return;
+    const previous = wrongTimers.get(value);
+    if (previous !== undefined) window.clearTimeout(previous);
+    button.classList.add('sg-cell--wrong');
+    const timer = window.setTimeout(() => {
+      button.classList.remove('sg-cell--wrong');
+      wrongTimers.delete(value);
+    }, 380);
+    wrongTimers.set(value, timer);
+  }
+
+  function handleBoardClick(event: MouseEvent): void {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const button = target.closest<HTMLButtonElement>('button.sg-cell');
+    if (!button || button.disabled) return;
+    const value = Number(button.dataset.value);
+    if (!Number.isFinite(value)) return;
+    flushTick();
+    if (disposed || state.phase !== 'running') return;
+    const beforeSeq = state.clickSeq;
+    const next = dispatch(state, { type: 'CELL', value }, env);
+    if (next === state) return;
+    if (next.lastClick !== null && next.lastClick.seq !== beforeSeq && !next.lastClick.correct) {
+      flashWrong(value);
+    }
+    applyState(next);
+  }
+
+  function handlePrimaryClick(): void {
+    flushTick();
+    if (disposed) return;
+    switch (state.phase) {
+      case 'idle':
+      case 'finished':
+        commitAction({ type: 'START' });
+        break;
+      case 'preparing':
+        commitAction({ type: 'CANCEL' });
+        break;
+      case 'running':
+        commitAction({ type: 'PAUSE' });
+        break;
+      case 'paused':
+        commitAction({ type: 'RESUME' });
+        break;
+    }
+  }
+
+  function handleVisibilityChange(): void {
+    if (disposed) return;
+    if (document.visibilityState === 'hidden') {
+      lastTickAt = env.now();
+      if (state.phase === 'preparing' || state.phase === 'running') {
+        applyState(dispatch(state, { type: 'HIDDEN' }, env));
+      }
+    } else {
+      lastTickAt = env.now();
+    }
+  }
+
+  function resetClearArmed(): void {
+    clearArmed = false;
+    clearBtn.textContent = CLEAR_BUTTON_LABEL;
+    if (clearTimer !== null) {
+      window.clearTimeout(clearTimer);
+      clearTimer = null;
+    }
+  }
+
+  function handleClearClick(): void {
+    if (!clearArmed) {
+      clearArmed = true;
+      clearBtn.textContent = '再次点击确认清空';
+      clearTimer = window.setTimeout(() => {
+        clearTimer = null;
+        if (!disposed) resetClearArmed();
+      }, 5000);
+      return;
+    }
+    resetClearArmed();
+    const storageOk = clearData(storage);
+    data = createDefaultData();
+    loadMessage = null;
+    actionMessage = storageOk ? null : '清空本地旧数据失败，请检查浏览器存储权限。';
+    saveFailed = false;
+    const now = new Date(env.now());
+    calendarYear = now.getFullYear();
+    calendarMonth = now.getMonth();
+    selectedDate = toDateKey(now);
+    state = createInitialState(configFromSettings(data.settings), env.rng);
+    lastTickAt = env.now();
+    clearHint();
+    persist();
+    renderAll();
+  }
+
+  function handleExportClick(): void {
+    actionMessage = null;
+    try {
+      const json = exportData(data, new Date(env.now()));
+      if (typeof URL.createObjectURL !== 'function') {
+        throw new Error('当前环境不支持文件下载');
+      }
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `schulte-grid-${toDateKey(env.now())}.json`;
+      anchor.style.display = 'none';
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      if (revokeTimer !== null) window.clearTimeout(revokeTimer);
+      revokeTimer = window.setTimeout(() => {
+        revokeTimer = null;
+        URL.revokeObjectURL(url);
+      }, 1000);
+    } catch (error) {
+      actionMessage = `导出失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+    renderNotice();
+  }
+
+  // Event wiring -------------------------------------------------------------
+  modeSelect.addEventListener('change', () => {
+    const mode: Mode = modeSelect.value === 'timed' ? 'timed' : 'chrono';
+    performConfigAction({ type: 'SET_MODE', mode });
+  });
+  difficultySelect.addEventListener('change', () => {
+    const difficulty = readDifficulty(difficultySelect.value);
+    if (difficulty !== null) performConfigAction({ type: 'SET_DIFFICULTY', difficulty });
+  });
+  durationSelect.addEventListener('change', () => {
+    const timedDuration = readDuration(durationSelect.value);
+    if (timedDuration !== null) {
+      performConfigAction({ type: 'SET_TIMED_DURATION', timedDuration });
+    }
+  });
+  prepSelect.addEventListener('change', () => {
+    const prepSeconds = readPrep(prepSelect.value);
+    if (prepSeconds !== null) {
+      performConfigAction({ type: 'SET_PREP_SECONDS', prepSeconds });
+    }
+  });
+  goalSelect.addEventListener('change', () => {
+    const dailyGoal = readDailyGoal(goalSelect.value);
+    if (dailyGoal === null) return;
+    data = { ...data, settings: { ...data.settings, dailyGoal } };
+    persist();
+    renderAll();
+  });
+  makeupCheckbox.addEventListener('change', () => {
+    data = {
+      ...data,
+      settings: { ...data.settings, manualMakeupEnabled: makeupCheckbox.checked },
+    };
+    persist();
+    renderAll();
+  });
+  boardEl.addEventListener('click', handleBoardClick);
+  primaryBtn.addEventListener('click', handlePrimaryClick);
+  restartBtn.addEventListener('click', () => performAction({ type: 'RESTART' }));
+  cancelBtn.addEventListener('click', () => performAction({ type: 'CANCEL' }));
+  exportBtn.addEventListener('click', handleExportClick);
+  clearBtn.addEventListener('click', handleClearClick);
+  prevMonthBtn.addEventListener('click', () => {
+    const date = new Date(calendarYear, calendarMonth - 1, 1);
+    calendarYear = date.getFullYear();
+    calendarMonth = date.getMonth();
+    selectedDate = null;
+    renderCalendar();
+    renderDayDetail();
+  });
+  nextMonthBtn.addEventListener('click', () => {
+    const date = new Date(calendarYear, calendarMonth + 1, 1);
+    calendarYear = date.getFullYear();
+    calendarMonth = date.getMonth();
+    selectedDate = null;
+    renderCalendar();
+    renderDayDetail();
+  });
+  currentMonthBtn.addEventListener('click', () => {
+    const date = new Date(env.now());
+    calendarYear = date.getFullYear();
+    calendarMonth = date.getMonth();
+    selectedDate = toDateKey(date);
+    renderCalendar();
+    renderDayDetail();
+  });
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+
+  // Initial paint and timer --------------------------------------------------
+  persist();
+  renderAll();
+  tickTimer = window.setInterval(flushTick, 100);
+
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    if (tickTimer !== null) window.clearInterval(tickTimer);
+    tickTimer = null;
+    if (hintTimer !== null) window.clearTimeout(hintTimer);
+    hintTimer = null;
+    if (clearTimer !== null) window.clearTimeout(clearTimer);
+    clearTimer = null;
+    if (revokeTimer !== null) window.clearTimeout(revokeTimer);
+    revokeTimer = null;
+    for (const timer of wrongTimers.values()) window.clearTimeout(timer);
+    wrongTimers.clear();
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    boardEl.removeEventListener('click', handleBoardClick);
+    root.remove();
+    styleEl.remove();
+  };
+}

@@ -1,0 +1,30 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+lib/
+client/
+*.tsbuildinfo
+*.tgz
+
+# test output
+coverage/
+
+# local environment
+.env
+.env.*
+!.env.example
+.local/
+*.local
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# logs
+*.log
+npm-debug.log*
+pnpm-debug.log*

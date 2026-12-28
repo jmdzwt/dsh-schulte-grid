@@ -1,0 +1,6 @@
+# dsh-schulte-grid bundle patch
+# A single insert of the plugin row; the plugin's client half is loaded from
+# the package's ./client export by DSH's web client module loader.
+- insert:
+    - id: dsh-schulte-grid
+      name: dsh-schulte-grid

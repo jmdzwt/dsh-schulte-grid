@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Schulte Grid",
+    "description": "Focus training with stopwatch and timed modes, a prep countdown, streaks, a monthly heatmap, best records and recent results. All data stays in local storage; no network requests. Requires DSH 0.4.x and dsh-sidebar-suite 3.x.",
+    "detail": "DETAIL.md"
+  }
+}

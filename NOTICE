@@ -1,0 +1,15 @@
+dsh-schulte-grid
+Copyright (c) 2026 dsh-schulte-grid contributors
+
+This project is original work released under the MIT License (see LICENSE).
+
+Runtime code in the published package is bundled from this project's own
+sources (src/) and contains no third-party runtime libraries, fonts, images
+or network requests. Development dependencies are used only for building,
+linting and testing and are not redistributed in the plugin bundle.
+
+dsh-sidebar-suite is an optional peer dependency required at runtime in DSH;
+it is not included in this package. DeepSeek Harness (DSH) is a separate
+project and is not included in this package.
+
+All product names and trademarks belong to their respective owners.

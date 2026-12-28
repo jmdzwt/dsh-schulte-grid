@@ -1,0 +1,85 @@
+{
+  "name": "dsh-schulte-grid",
+  "version": "0.1.0",
+  "description": "舒尔特方格训练插件（DeepSeek Harness UI 插件，原生 sidebar.panellist/main 入口 + dsh-sidebar-suite registerTab）：正计时/倒计时训练、本地打卡与月历热力图、最佳记录与最近成绩。数据仅保存在本机 localStorage，无网络请求。",
+  "license": "MIT",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./DETAIL.md": "./DETAIL.md",
+    "./image-1.png": "./image-1.png"
+  },
+  "files": [
+    "lib",
+    "client",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "DETAIL.md",
+    "image-1.png",
+    "README.md",
+    "docs",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "schulte-grid",
+    "schulte",
+    "focus-training",
+    "attention-training"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": ">=0.4.0-rc.1 <0.5.0-0"
+  },
+  "peerDependencies": {
+    "dsh-sidebar-suite": "^3.0.0"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "build": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "dsh-sidebar-suite",
+        "@deepseek-ai/dsh-client-ui-renderer"
+      ]
+    }
+  },
+  "packageManager": "pnpm@11.28.5",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@vitest/coverage-v8": "^5.1.2",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
+    "jsdom": "^31.3.0",
+    "prettier": "^3.10.3",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}
