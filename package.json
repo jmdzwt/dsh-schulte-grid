@@ -1,6 +1,6 @@
 {
   "name": "dsh-schulte-grid",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "舒尔特方格训练插件（DeepSeek Harness UI 插件，原生 sidebar.panellist/main 入口 + dsh-sidebar-suite registerTab）：正计时/倒计时训练、本地打卡与月历热力图、最佳记录与最近成绩。数据仅保存在本机 localStorage，无网络请求。",
   "license": "MIT",
   "type": "module",
