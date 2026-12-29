@@ -123,6 +123,16 @@ describe('Schulte Grid layout shell', () => {
     expect(q(root, '.sg-hud__right .sg-progress__text').textContent).toBe('0/25');
     expect(q(root, '.sg-hud > .sg-meta').textContent).toContain('5×5');
     expect(q(root, '.sg-hud > .sg-progress')).not.toBeNull();
+    expect(q(root, '.sg-layout > .sg-main.left-panel')).not.toBeNull();
+    expect(q(root, '.sg-layout > .sg-dashboard.right-panel')).not.toBeNull();
+    expect(root.dataset.pattern).toBe('grid');
+    expect(root.dataset.difficulty).toBe('5');
+
+    const difficulty = q<HTMLSelectElement>(root, 'select[aria-label="方格难度"]');
+    difficulty.value = '3';
+    difficulty.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(root.dataset.difficulty).toBe('3');
+    expect(root.querySelectorAll('button.sg-cell')).toHaveLength(9);
   });
 });
 

@@ -767,6 +767,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.phase = phase;
     root.dataset.training = String(activePhase);
     root.dataset.pattern = preferences.pattern;
+    root.dataset.difficulty = String(config.difficulty);
     root.dataset.reduceMotion = String(reducedMotionActive());
 
     setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
@@ -1058,6 +1059,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
     root.dataset.training = String(locked);
     root.dataset.pattern = preferences.pattern;
+    root.dataset.difficulty = String(config.difficulty);
     root.dataset.reduceMotion = String(motionReduced);
     if (rotationSpeed() === 'off') resetBoardRotation();
     goalSelect.value = String(data.settings.dailyGoal);
