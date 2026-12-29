@@ -107,6 +107,25 @@ function q<T extends Element = HTMLElement>(parent: ParentNode, selector: string
   return el;
 }
 
+describe('Schulte Grid layout shell', () => {
+  it('centers one card inside a full-width flex root and groups the HUD purposefully', () => {
+    const storage = prepData({ difficulty: 5, prepSeconds: 0 });
+    const { root, container } = mountWith(storage);
+    const card = q(root, ':scope > .sg-card');
+    expect(card).not.toBeNull();
+    expect(card.querySelector(':scope > .sg-header')).not.toBeNull();
+    expect(card.querySelector(':scope > .sg-summary')).not.toBeNull();
+    expect(card.querySelector(':scope > .sg-layout')).not.toBeNull();
+    expect(container.querySelector('.schulte-grid > .sg-card .sg-layout')).not.toBeNull();
+
+    expect(q(root, '.sg-hud__top .sg-target strong').textContent).toBe('1');
+    expect(q(root, '.sg-hud__top .sg-hud__right .sg-meta__timer strong')).not.toBeNull();
+    expect(q(root, '.sg-hud__right .sg-progress__text').textContent).toBe('0/25');
+    expect(q(root, '.sg-hud > .sg-meta').textContent).toContain('5×5');
+    expect(q(root, '.sg-hud > .sg-progress')).not.toBeNull();
+  });
+});
+
 function actions(root: HTMLElement): {
   primary: HTMLButtonElement;
   restart: HTMLButtonElement;
@@ -754,6 +773,14 @@ describe('Schulte grid sidebar UI', () => {
       const cells = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'));
       expect(cells).toHaveLength(9);
       expect(new Set(cells.map((button) => button.dataset.value)).size).toBe(9);
+      if (pattern === 'circle') {
+        expect(cells[0]?.dataset.circleCenter).toBe('true');
+        expect(cells.slice(1).every((button) => button.dataset.circleCenter === undefined)).toBe(
+          true,
+        );
+      } else {
+        expect(cells.every((button) => button.dataset.circleCenter === undefined)).toBe(true);
+      }
       for (const button of cells) {
         expect(button.querySelector('.sg-cell__value')?.textContent).toBe(button.dataset.value);
         if (pattern === 'grid') {

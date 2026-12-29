@@ -10,7 +10,7 @@ describe('native Schulte Grid page', () => {
     expect(element.args[0]).toBe('div');
     expect(element.args[1].className).toBe('sg-native-page');
     expect(element.args[1].style).toMatchObject({
-      maxWidth: '1180px',
+      width: '100%',
       flex: '1 1 0%',
       height: '100%',
       minHeight: 0,
@@ -18,5 +18,8 @@ describe('native Schulte Grid page', () => {
       overflowY: 'auto',
       overscrollBehavior: 'contain',
     });
+    expect(element.args[1].style.maxWidth).toBeUndefined();
+    expect(element.args[1].style.margin).toBeUndefined();
+    expect(element.args[1].style.padding).toBeUndefined();
   });
 });

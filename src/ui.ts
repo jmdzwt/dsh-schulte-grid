@@ -182,6 +182,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const root = createEl('div', 'schulte-grid');
   root.setAttribute('data-schulte-grid', '');
   root.dataset.pattern = preferences.pattern;
+  const cardEl = createEl('div', 'sg-card');
+  root.append(cardEl);
   const styleEl = createEl('style');
   styleEl.setAttribute('data-schulte-grid-style', '');
   styleEl.textContent = styles;
@@ -189,13 +191,13 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
 
   const noticeEl = createEl('p', 'sg-notice');
   noticeEl.setAttribute('role', 'alert');
-  root.append(noticeEl);
+  cardEl.append(noticeEl);
 
   const headerEl = createEl('header', 'sg-header');
   const titleEl = createEl('h2', 'sg-title', '舒尔特方格');
   const subtitleEl = createEl('p', 'sg-subtitle', '专注力训练 · 所有数据只保存在本机');
   headerEl.append(titleEl, subtitleEl);
-  root.append(headerEl);
+  cardEl.append(headerEl);
 
   const summaryEl = createEl('section', 'sg-summary');
   summaryEl.setAttribute('aria-label', '今日概览');
@@ -210,7 +212,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const bestNowItem = summaryItem('当前最佳');
   const todayProgressItem = summaryItem('今日进度');
   const streakItem = summaryItem('连续打卡');
-  root.append(summaryEl);
+  cardEl.append(summaryEl);
 
   // Clicking the item itself does nothing; keep the unused binding explicit.
   void bestNowItem;
@@ -370,7 +372,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const metaTimerLabelEl = createEl('span');
   const metaTimerValueEl = createEl('strong');
   metaTimerEl.append(metaTimerLabelEl, document.createTextNode(' '), metaTimerValueEl);
-  metaEl.append(metaDifficultyEl, metaModeEl, metaTimerEl);
+  metaEl.append(metaDifficultyEl, metaModeEl);
 
   const targetEl = createEl('p', 'sg-target');
   const targetLabelEl = createEl('span', undefined, '下一个数字');
@@ -385,11 +387,15 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   progressEl.setAttribute('aria-valuenow', '0');
   progressEl.setAttribute('aria-valuetext', '0/0');
   const progressFillEl = createEl('div', 'sg-progress__fill');
-  const progressTextEl = createEl('span', 'sg-progress__text', '0 / 0');
-  progressEl.append(progressFillEl, progressTextEl);
+  const progressTextEl = createEl('span', 'sg-progress__text', '0/0');
+  progressEl.append(progressFillEl);
 
   const hudEl = createEl('div', 'sg-hud');
-  hudEl.append(targetEl, progressEl, metaEl);
+  const hudTopEl = createEl('div', 'sg-hud__top');
+  const hudRightEl = createEl('div', 'sg-hud__right');
+  hudRightEl.append(metaTimerEl, progressTextEl);
+  hudTopEl.append(targetEl, hudRightEl);
+  hudEl.append(hudTopEl, metaEl, progressEl);
 
   const boardWrapEl = createEl('div', 'sg-board-wrap');
   const boardEl = createEl('div', 'sg-board');
@@ -563,7 +569,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const mainEl = createEl('div', 'sg-main');
   mainEl.append(topbarEl, trainEl);
   layoutEl.append(mainEl, dashboardEl);
-  root.append(layoutEl);
+  cardEl.append(layoutEl);
 
   // Runtime state -----------------------------------------------------------
   let lastTickAt = env.now();
@@ -765,7 +771,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
 
     setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
     setText(metaModeEl, config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`);
-    setText(metaTimerLabelEl, config.mode === 'chrono' ? '用时' : '剩余');
+    setText(metaTimerLabelEl, config.mode === 'chrono' ? '已用时间' : '剩余时间');
     const shownMs =
       config.mode === 'chrono'
         ? phase === 'finished' && state.result !== null
@@ -804,10 +810,13 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       );
       const layout = generateBoardLayout(preferences.pattern, state.grid);
       const buttons: HTMLButtonElement[] = [];
-      for (const cellLayout of layout.cells) {
+      for (const [cellIndex, cellLayout] of layout.cells.entries()) {
         const button = createEl('button', 'sg-cell');
         button.type = 'button';
         button.dataset.value = String(cellLayout.value);
+        if (preferences.pattern === 'circle' && cellIndex === 0) {
+          button.dataset.circleCenter = 'true';
+        }
         button.append(createEl('span', 'sg-cell__value', String(cellLayout.value)));
         button.setAttribute('aria-label', `数字 ${cellLayout.value}`);
         if (preferences.colorInterference) {
@@ -882,7 +891,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     progressEl.setAttribute('aria-valuemax', String(totalCells));
     progressEl.setAttribute('aria-valuenow', String(completedCells));
     progressEl.setAttribute('aria-valuetext', `${completedCells}/${totalCells}`);
-    setText(progressTextEl, `${completedCells} / ${totalCells}`);
+    setText(progressTextEl, `${completedCells}/${totalCells}`);
 
     let overlayMode: '' | 'preparing' | 'paused' | 'result' = '';
     let overlaySignature = '';

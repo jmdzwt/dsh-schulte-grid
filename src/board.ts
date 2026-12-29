@@ -39,6 +39,8 @@ export interface BoardLayout {
 }
 
 const CIRCLE_OUTER_RADIUS = 0.485;
+/** Keep the centre hub visually compact (22–25% of the outer radius). */
+const CIRCLE_CENTER_RADIUS_RATIO = 0.235;
 const ARC_STEPS_PER_SECTOR = 6;
 
 function hashText(text: string): number {
@@ -284,7 +286,7 @@ function circleLayout(values: readonly number[], random: () => number): BoardLay
   // the tiny inner rings of a 7x7 board.
   const rings = Math.max(1, Math.ceil((side - 1) / 2));
   const center = { x: 0.5, y: 0.5 };
-  const centerRadius = 0.14;
+  const centerRadius = CIRCLE_OUTER_RADIUS * CIRCLE_CENTER_RADIUS_RATIO;
   const radii: number[] = [centerRadius];
   for (let ring = 1; ring <= rings; ring += 1) {
     radii.push(centerRadius + ((CIRCLE_OUTER_RADIUS - centerRadius) * ring) / rings);

@@ -24,18 +24,12 @@
   box-sizing: border-box;
   color-scheme: dark;
   width: 100%;
-  max-width: 100%;
+  min-height: 100%;
   min-width: 0;
-  padding: 16px;
-  border: 1px solid #223651;
-  border-radius: 20px;
-  background:
-    radial-gradient(120% 70% at 50% 0%, rgba(64, 126, 255, 0.16), transparent 55%),
-    linear-gradient(180deg, #0c192c 0%, #08111f 60%, #07101c 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   display: flex;
-  flex-direction: column;
-  gap: 14px;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 24px 32px;
   color: var(--sg-text);
   font-family: inherit;
   font-size: 14px;
@@ -43,6 +37,26 @@
   text-align: left;
   container-type: inline-size;
   -webkit-tap-highlight-color: transparent;
+}
+
+.sg-card {
+  width: min(100%, 1040px);
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 18px 20px;
+  border: 1px solid #223651;
+  border-radius: 18px;
+  background:
+    radial-gradient(120% 70% at 50% 0%, rgba(64, 126, 255, 0.16), transparent 55%),
+    linear-gradient(180deg, #0c192c 0%, #08111f 60%, #07101c 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 22px 60px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 .schulte-grid *,
@@ -1281,11 +1295,6 @@
   --sg-tile-text: #26364d;
   --sg-tile-border: #cdd8e5;
   --sg-accent-number: #1d5fc9;
-  max-width: 1140px;
-  margin: 0 auto;
-  padding: 14px 16px;
-  gap: 10px;
-  border-radius: 18px;
 }
 
 .sg-header {
@@ -1794,5 +1803,338 @@
 
   .sg-summary__value {
     font-size: 11px;
+  }
+}
+
+/* Layout, board sizing and typography refinement --------------------------- */
+
+.schulte-grid {
+  padding: 24px 32px;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  max-width: none;
+  margin: 0;
+}
+
+.sg-card {
+  width: min(100%, 1040px);
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 18px 20px;
+  gap: 10px;
+}
+
+/* Compact, left-aligned primary controls. */
+.sg-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.sg-fields {
+  flex: 0 0 auto;
+  width: auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sg-fields .sg-field:first-child {
+  flex: 0 0 150px;
+  width: 150px;
+}
+
+.sg-fields .sg-field:last-child {
+  flex: 0 0 110px;
+  width: 110px;
+}
+
+.sg-field {
+  gap: 4px;
+  font-size: 13px;
+}
+
+.sg-field > span,
+.sg-field__label {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.sg-select {
+  min-height: 38px;
+  padding: 7px 30px 7px 10px;
+  font-size: 13px;
+}
+
+.sg-more {
+  flex: 0 0 90px;
+  width: 90px;
+  align-self: flex-end;
+}
+
+.sg-more > summary {
+  width: 90px;
+  min-height: 38px;
+  padding: 0 9px;
+  justify-content: space-between;
+  gap: 4px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+.sg-seg__btn {
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.sg-check {
+  min-height: 38px;
+  font-size: 13px;
+}
+
+.sg-note {
+  font-size: 12px;
+}
+
+/* HUD: target line, secondary tags, then a slim progress track. */
+.sg-hud {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.sg-hud__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.sg-hud__right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.sg-target {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  color: var(--sg-muted);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+
+.sg-target strong {
+  color: var(--sg-accent);
+  font-size: clamp(20px, 6cqw, 24px);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  text-shadow: 0 0 18px rgba(94, 234, 212, 0.18);
+}
+
+.sg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.sg-meta > span:not(.sg-meta__timer) {
+  padding: 2px 8px;
+  border: 1px solid rgba(148, 180, 230, 0.18);
+  border-radius: 999px;
+  background: rgba(148, 180, 230, 0.08);
+  color: #b9c9df;
+}
+
+.sg-meta__timer {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--sg-text);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sg-meta__timer > span {
+  color: var(--sg-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sg-meta__timer strong {
+  color: var(--sg-text);
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.sg-progress {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  min-width: 0;
+  border: 0;
+  border-radius: 999px;
+  background: #1d3250;
+  box-shadow: inset 0 0 0 1px rgba(148, 180, 230, 0.12);
+  overflow: hidden;
+}
+
+.sg-progress__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #3b82f6, #5eead4);
+  transition: width 0.12s linear;
+}
+
+.sg-progress__text {
+  position: static;
+  inset: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 2px 8px;
+  border: 1px solid var(--sg-border);
+  border-radius: 999px;
+  background: rgba(18, 34, 58, 0.8);
+  color: var(--sg-text);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  text-shadow: none;
+  white-space: nowrap;
+}
+
+/* Board proportions: the circular board is deliberately smaller than its stage. */
+.sg-board-wrap {
+  width: 100%;
+  max-width: min(100%, clamp(320px, 42vh, 390px));
+  margin: 0 auto;
+  aspect-ratio: 1 / 1;
+  container-type: inline-size;
+}
+
+.schulte-grid[data-pattern='circle'] .sg-board-wrap {
+  width: clamp(260px, 38vh, 360px);
+  max-width: 100%;
+  aspect-ratio: 1 / 1;
+  margin: 0 auto;
+}
+
+.sg-train {
+  gap: 8px;
+  padding: 12px;
+  min-height: 560px;
+  border-radius: 18px;
+}
+
+.sg-status {
+  min-height: 19px;
+  margin: 0;
+  color: #c4d3e8;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.sg-status:empty {
+  display: none;
+}
+
+/* Completed cells stay readable on their light tiles. */
+.schulte-grid .sg-cell.sg-cell--done {
+  --sg-cell-bg: #d9ecdf;
+  --sg-cell-stroke: #9cc9b3;
+  border-color: #a8cdb9;
+  color: #33594a;
+  opacity: 0.86;
+  transform: none;
+}
+
+/* Circular board typography scales independently from the regular grid. */
+.schulte-grid[data-pattern='circle'] .sg-board--circle .sg-cell {
+  font-size: clamp(15px, 4.9cqw, 18px);
+  font-weight: 600;
+}
+
+.schulte-grid[data-pattern='circle'] .sg-board--circle .sg-cell[data-circle-center='true'] {
+  font-size: clamp(20px, 7cqw, 24px);
+  font-weight: 600;
+}
+
+.sg-actions {
+  gap: 12px;
+}
+
+.sg-actions .sg-btn {
+  min-height: 42px;
+  font-size: 13px;
+}
+
+.sg-actions .sg-btn--primary {
+  min-height: 42px;
+  font-size: 14px;
+}
+
+@container (max-width: 520px) {
+  .sg-fields {
+    flex: 1 1 100%;
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+
+  .sg-fields .sg-field:first-child,
+  .sg-fields .sg-field:last-child {
+    flex: none;
+    width: auto;
+  }
+
+  .sg-more {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .sg-more > summary {
+    width: 100%;
+    justify-content: space-between;
+    padding: 0 12px;
+  }
+}
+
+@container (max-width: 728px) {
+  .sg-train {
+    min-height: 0;
   }
 }

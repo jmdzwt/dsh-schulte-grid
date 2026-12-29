@@ -109,6 +109,14 @@ describe('board geometry', () => {
       }
       expect(maxRadius).toBeGreaterThan(0.45);
       expect(totalArea).toBeCloseTo(Math.PI * 0.485 * 0.485, 2);
+      const centerCell = layout.cells[0]!;
+      const centerRadius =
+        centerCell.points.reduce(
+          (sum, point) => sum + Math.hypot(point.x - 0.5, point.y - 0.5),
+          0,
+        ) / centerCell.points.length;
+      expect(centerRadius / 0.485).toBeGreaterThanOrEqual(0.22);
+      expect(centerRadius / 0.485).toBeLessThanOrEqual(0.25);
       // Outer ring cells should stay similar in size; tiny slivers would make
       // numbers unreadable on a narrow phone panel.
       const outerAreas = ringAreas.slice(1);
