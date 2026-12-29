@@ -50,7 +50,7 @@ export function SchulteGridPage(): React.ReactElement {
     className: 'sg-native-page',
     style: {
       width: '100%',
-      maxWidth: '560px',
+      maxWidth: '1180px',
       margin: '0 auto',
       padding: '16px',
       boxSizing: 'border-box',

@@ -374,11 +374,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
 
   const targetEl = createEl('p', 'sg-target');
   const targetLabelEl = createEl('span', undefined, '下一个数字');
-  const targetValueEl = createEl('strong', undefined, '—');
+  const targetValueEl = createEl('strong', undefined, '1');
   targetEl.append(targetLabelEl, targetValueEl);
-
-  const hudEl = createEl('div', 'sg-hud');
-  hudEl.append(targetEl, metaEl);
 
   const progressEl = createEl('div', 'sg-progress');
   progressEl.setAttribute('role', 'progressbar');
@@ -390,6 +387,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const progressFillEl = createEl('div', 'sg-progress__fill');
   const progressTextEl = createEl('span', 'sg-progress__text', '0 / 0');
   progressEl.append(progressFillEl, progressTextEl);
+
+  const hudEl = createEl('div', 'sg-hud');
+  hudEl.append(targetEl, progressEl, metaEl);
 
   const boardWrapEl = createEl('div', 'sg-board-wrap');
   const boardEl = createEl('div', 'sg-board');
@@ -415,18 +415,17 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   cancelBtn.type = 'button';
   cancelBtn.setAttribute('aria-label', '取消本次准备（不记成绩）');
   actionsEl.append(primaryBtn, restartBtn, cancelBtn);
-  trainEl.append(hudEl, progressEl, boardWrapEl, statusEl, hintEl);
+  trainEl.append(hudEl, boardWrapEl, statusEl, hintEl, actionsEl);
 
   const topbarEl = createEl('div', 'sg-topbar');
-  topbarEl.append(fieldsEl, moreDetailsEl, actionsEl);
-  root.append(topbarEl, trainEl);
+  topbarEl.append(fieldsEl, moreDetailsEl);
 
   const dashboardEl = createEl('div', 'sg-dashboard');
-  root.append(dashboardEl);
 
-  const statsPanel = createEl('section', 'sg-panel');
+  const statsPanel = createEl('details', 'sg-panel sg-panel--stats');
   statsPanel.setAttribute('aria-label', '打卡统计');
-  statsPanel.append(createEl('h3', undefined, '打卡统计'));
+  statsPanel.open = true;
+  statsPanel.append(createEl('summary', undefined, '打卡统计'));
   const tilesEl = createEl('div', 'sg-tiles');
   type TileKey =
     'today' | 'status' | 'current' | 'longest' | 'maxDay' | 'totalDays' | 'totalGroups';
@@ -461,6 +460,12 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const bestPanel = createEl('section', 'sg-panel');
   bestPanel.setAttribute('aria-label', '最佳记录');
   bestPanel.append(createEl('h3', undefined, '最佳记录'));
+  const currentBestEl = createEl('div', 'sg-current-best');
+  const currentBestLabelEl = createEl('span', 'sg-current-best__label', '当前配置最佳');
+  const currentBestConfigEl = createEl('span', 'sg-current-best__config');
+  const currentBestValueEl = createEl('strong', 'sg-current-best__value', '暂无记录');
+  currentBestEl.append(currentBestLabelEl, currentBestConfigEl, currentBestValueEl);
+  bestPanel.append(currentBestEl);
   const allBestDetails = createEl('details');
   const allBestSummary = createEl('summary', undefined, '全部最佳记录（21 项）');
   allBestDetails.append(allBestSummary);
@@ -554,6 +559,12 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   settingsDetails.append(settingsContentEl);
   dashboardEl.append(settingsDetails);
 
+  const layoutEl = createEl('div', 'sg-layout');
+  const mainEl = createEl('div', 'sg-main');
+  mainEl.append(topbarEl, trainEl);
+  layoutEl.append(mainEl, dashboardEl);
+  root.append(layoutEl);
+
   // Runtime state -----------------------------------------------------------
   let lastTickAt = env.now();
   let tickTimer: number | null = null;
@@ -569,7 +580,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let lastFrameAt = 0;
   let rotationDeg = 0;
   let rotationBoost = 0;
-  const cellTints = ['#ffffff', '#eef6ff', '#fff7e6', '#f2fff5', '#fdf2ff', '#fff1f2'];
+  const cellTints = ['#f7f9fc', '#e8f2fc', '#eaf6ef', '#f1eefb', '#faf4e8', '#edf4f8'];
 
   function isSettingsLocked(): boolean {
     return state.phase === 'preparing' || state.phase === 'running' || state.phase === 'paused';
@@ -724,7 +735,15 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const key = currentBucketKey();
     const record = data.best[key];
     const mode = state.config.mode;
-    setText(bestNowItem.value, record === undefined ? '暂无记录' : formatBestValue(record, mode));
+    const bestText = record === undefined ? '暂无记录' : formatBestValue(record, mode);
+    setText(bestNowItem.value, bestText);
+    setText(
+      currentBestConfigEl,
+      `${state.config.difficulty}×${state.config.difficulty} · ${
+        mode === 'chrono' ? '正计时' : `倒计时 ${state.config.timedDuration} 秒`
+      }`,
+    );
+    setText(currentBestValueEl, bestText);
     const todayGroups = data.days[todayKey()]?.groups ?? 0;
     const goal = data.settings.dailyGoal;
     setText(
@@ -755,10 +774,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
         : state.timeLeftMs;
     setText(metaTimerValueEl, formatClock(shownMs));
 
-    setText(
-      targetValueEl,
-      phase === 'idle' ? '—' : phase === 'finished' ? '完成' : String(state.expected),
-    );
+    setText(targetValueEl, phase === 'finished' ? '完成' : String(state.expected));
     setText(targetLabelEl, phase === 'finished' ? '本组已结束' : '下一个数字');
 
     const signature = `${preferences.pattern}:${preferences.colorInterference ? 'c' : 'n'}:${config.difficulty}:${state.grid.join(',')}`;
@@ -792,18 +808,14 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
         const button = createEl('button', 'sg-cell');
         button.type = 'button';
         button.dataset.value = String(cellLayout.value);
-        button.textContent = String(cellLayout.value);
+        button.append(createEl('span', 'sg-cell__value', String(cellLayout.value)));
         button.setAttribute('aria-label', `数字 ${cellLayout.value}`);
         if (preferences.colorInterference) {
           button.dataset.tint = String(cellLayout.value % cellTints.length);
         }
         if (preferences.pattern !== 'grid') {
           const center = cellLayout.center;
-          const shrink = 0.965;
-          const points = cellLayout.points.map((point) => ({
-            x: center.x + (point.x - center.x) * shrink,
-            y: center.y + (point.y - center.y) * shrink,
-          }));
+          const points = cellLayout.points;
           const minX = Math.min(...points.map((point) => point.x));
           const maxX = Math.max(...points.map((point) => point.x));
           const minY = Math.min(...points.map((point) => point.y));
@@ -815,6 +827,14 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
           button.style.top = `${(minY * 100).toFixed(3)}%`;
           button.style.width = `${(width * 100).toFixed(3)}%`;
           button.style.height = `${(height * 100).toFixed(3)}%`;
+          button.style.setProperty(
+            '--sg-value-x',
+            `${(((center.x - minX) / width) * 100).toFixed(2)}%`,
+          );
+          button.style.setProperty(
+            '--sg-value-y',
+            `${(((center.y - minY) / height) * 100).toFixed(2)}%`,
+          );
           button.style.setProperty(
             '--sg-cell-clip',
             `polygon(${points

@@ -10,6 +10,7 @@ describe('native Schulte Grid page', () => {
     expect(element.args[0]).toBe('div');
     expect(element.args[1].className).toBe('sg-native-page');
     expect(element.args[1].style).toMatchObject({
+      maxWidth: '1180px',
       flex: '1 1 0%',
       height: '100%',
       minHeight: 0,

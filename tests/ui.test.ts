@@ -172,7 +172,15 @@ describe('Schulte grid sidebar UI', () => {
     expect(actions(root).restart.hidden).toBe(true);
     expect(actions(root).cancel.hidden).toBe(true);
     expect(q(root, '.sg-overlay').hidden).toBe(true);
-    expect(q(root, '.sg-target strong').textContent).toBe('—');
+    expect(q(root, '.sg-target strong').textContent).toBe('1');
+
+    expect(q(root, '.sg-layout > .sg-main .sg-train')).toBeTruthy();
+    expect(q(root, '.sg-layout > .sg-dashboard')).toBeTruthy();
+    expect(q(root, '.sg-dashboard details[aria-label="打卡统计"]').hasAttribute('open')).toBe(true);
+    expect(q(root, '.sg-summary').querySelectorAll('.sg-summary__item')).toHaveLength(3);
+    expect(q(root, '.sg-current-best__value').textContent).toBe('暂无记录');
+    const allBest = q<HTMLDetailsElement>(root, '.sg-panel[aria-label="最佳记录"] details');
+    expect(allBest.open).toBe(false);
 
     expect(summaryValue(root, '当前最佳')).toBe('暂无记录');
     expect(summaryValue(root, '今日进度')).toBe('0/3 组');
@@ -221,6 +229,7 @@ describe('Schulte grid sidebar UI', () => {
     expect(q(root, '.sg-status').textContent).toBe('完成！用时 2.50 秒，错误 0 次。');
     expect(q(root, '.sg-target strong').textContent).toBe('完成');
     expect(summaryValue(root, '当前最佳')).toBe('2.50 秒');
+    expect(q(root, '.sg-current-best__value').textContent).toBe('2.50 秒');
     expect(summaryValue(root, '今日进度')).toBe('1/3 组 · 已打卡');
     expect(tileValue(root, '今日完成')).toBe('1/3 组');
     expect(tileValue(root, '今日状态')).toBe('今日已打卡');
@@ -746,13 +755,21 @@ describe('Schulte grid sidebar UI', () => {
       expect(cells).toHaveLength(9);
       expect(new Set(cells.map((button) => button.dataset.value)).size).toBe(9);
       for (const button of cells) {
+        expect(button.querySelector('.sg-cell__value')?.textContent).toBe(button.dataset.value);
         if (pattern === 'grid') {
           expect(button.style.getPropertyValue('--sg-cell-clip')).toBe('');
           expect(button.style.clipPath).toBe('');
+          expect(button.style.getPropertyValue('--sg-value-x')).toBe('');
         } else {
           expect(button.style.position).toBe('absolute');
           expect(button.style.getPropertyValue('--sg-cell-clip')).toMatch(/^polygon\(/);
           expect(button.style.clipPath).toBe('var(--sg-cell-clip)');
+          expect(Number.parseFloat(button.style.getPropertyValue('--sg-value-x'))).toBeGreaterThan(
+            0,
+          );
+          expect(Number.parseFloat(button.style.getPropertyValue('--sg-value-y'))).toBeGreaterThan(
+            0,
+          );
         }
       }
 
