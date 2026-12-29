@@ -1,5 +1,20 @@
 import styles from './styles.css';
 import {
+  BOARD_PATTERNS,
+  INTERFERENCE_LEVELS,
+  ROTATION_DEGREES_PER_SECOND,
+  ROTATION_SPEEDS,
+  generateBoardLayout,
+} from './board';
+import type { BoardPattern, InterferenceLevel, RotationSpeed } from './board';
+import {
+  applyInterferencePreset,
+  loadPreferences,
+  matchInterferenceLevel,
+  savePreferences,
+} from './preferences';
+import type { Preferences } from './preferences';
+import {
   DAILY_GOALS,
   DIFFICULTIES,
   PREP_OPTIONS,
@@ -152,6 +167,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
   let actionMessage: string | null = null;
   let saveFailed = false;
+  let preferencesSaveFailed = false;
+  let preferences: Preferences = loadPreferences(storage);
   let state = createInitialState(configFromSettings(data.settings), env.rng);
 
   const initialDate = new Date(env.now());
@@ -164,6 +181,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   // DOM scaffolding ---------------------------------------------------------
   const root = createEl('div', 'schulte-grid');
   root.setAttribute('data-schulte-grid', '');
+  root.dataset.pattern = preferences.pattern;
   const styleEl = createEl('style');
   styleEl.setAttribute('data-schulte-grid-style', '');
   styleEl.textContent = styles;
@@ -179,15 +197,36 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   headerEl.append(titleEl, subtitleEl);
   root.append(headerEl);
 
-  const fieldsEl = createEl('div', 'sg-fields');
-  fieldsEl.setAttribute('role', 'group');
-  fieldsEl.setAttribute('aria-label', '训练设置');
+  const summaryEl = createEl('section', 'sg-summary');
+  summaryEl.setAttribute('aria-label', '今日概览');
+  function summaryItem(labelText: string): { item: HTMLDivElement; value: HTMLElement } {
+    const item = createEl('div', 'sg-summary__item');
+    const label = createEl('span', 'sg-summary__label', labelText);
+    const value = createEl('strong', 'sg-summary__value', '—');
+    item.append(label, value);
+    summaryEl.append(item);
+    return { item, value };
+  }
+  const bestNowItem = summaryItem('当前最佳');
+  const todayProgressItem = summaryItem('今日进度');
+  const streakItem = summaryItem('连续打卡');
+  root.append(summaryEl);
+
+  // Clicking the item itself does nothing; keep the unused binding explicit.
+  void bestNowItem;
+  void todayProgressItem;
+  void streakItem;
+
   function field(labelText: string): { wrapper: HTMLLabelElement; text: HTMLSpanElement } {
     const wrapper = createEl('label', 'sg-field');
     const text = createEl('span', undefined, labelText);
     wrapper.append(text);
     return { wrapper, text };
   }
+
+  const fieldsEl = createEl('div', 'sg-fields');
+  fieldsEl.setAttribute('role', 'group');
+  fieldsEl.setAttribute('aria-label', '训练设置');
 
   const modeField = field('模式');
   const modeSelect = createEl('select', 'sg-select');
@@ -215,6 +254,11 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   difficultyField.wrapper.append(difficultySelect);
   fieldsEl.append(difficultyField.wrapper);
 
+  // More settings stay collapsed, and are locked while a session is active.
+  const moreDetailsEl = createEl('details', 'sg-more');
+  moreDetailsEl.append(createEl('summary', undefined, '训练设置'));
+  const moreContentEl = createEl('div', 'sg-more__body');
+
   const durationField = field('时长');
   const durationSelect = createEl('select', 'sg-select');
   durationSelect.setAttribute('aria-label', '倒计时时长');
@@ -224,7 +268,6 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     durationSelect.append(option);
   }
   durationField.wrapper.append(durationSelect);
-  fieldsEl.append(durationField.wrapper);
 
   const prepField = field('准备倒计时');
   const prepSelect = createEl('select', 'sg-select');
@@ -235,28 +278,88 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     prepSelect.append(option);
   }
   prepField.wrapper.append(prepSelect);
-  fieldsEl.append(prepField.wrapper);
-  root.append(fieldsEl);
 
-  const summaryEl = createEl('section', 'sg-summary');
-  summaryEl.setAttribute('aria-label', '今日概览');
-  function summaryItem(labelText: string): { item: HTMLDivElement; value: HTMLElement } {
-    const item = createEl('div', 'sg-summary__item');
-    const label = createEl('span', 'sg-summary__label', labelText);
-    const value = createEl('strong', 'sg-summary__value', '—');
-    item.append(label, value);
-    summaryEl.append(item);
-    return { item, value };
+  const patternField = field('盘面 / 形状');
+  const patternSelect = createEl('select', 'sg-select');
+  patternSelect.setAttribute('aria-label', '盘面模式');
+  const patternOptions: Array<[BoardPattern, string]> = [
+    ['grid', '基础网格'],
+    ['irregular', '不规则'],
+    ['circle', '圆盘'],
+  ];
+  for (const [value, label] of patternOptions) {
+    const option = createEl('option', undefined, label);
+    option.value = value;
+    patternSelect.append(option);
   }
-  const bestNowItem = summaryItem('当前最佳');
-  const todayProgressItem = summaryItem('今日进度');
-  const streakItem = summaryItem('连续打卡');
-  root.append(summaryEl);
+  patternField.wrapper.append(patternSelect);
 
-  // Clicking the item itself does nothing; keep the unused binding explicit.
-  void bestNowItem;
-  void todayProgressItem;
-  void streakItem;
+  const interferenceGroupEl = createEl('div', 'sg-interference');
+  interferenceGroupEl.append(createEl('span', 'sg-field__label', '干扰等级'));
+  const interferenceSegEl = createEl('div', 'sg-seg');
+  interferenceSegEl.setAttribute('role', 'group');
+  interferenceSegEl.setAttribute('aria-label', '干扰等级');
+  const interferenceLabels: Record<InterferenceLevel, string> = {
+    none: '无',
+    low: '低',
+    medium: '中',
+    high: '高',
+  };
+  const interferenceButtons: HTMLButtonElement[] = [];
+  for (const level of INTERFERENCE_LEVELS) {
+    const button = createEl('button', 'sg-seg__btn', interferenceLabels[level]);
+    button.type = 'button';
+    button.dataset.level = level;
+    button.setAttribute('aria-label', `干扰等级：${interferenceLabels[level]}`);
+    button.setAttribute('aria-pressed', 'false');
+    interferenceButtons.push(button);
+    interferenceSegEl.append(button);
+  }
+  interferenceGroupEl.append(interferenceSegEl);
+
+  const colorLabel = createEl('label', 'sg-check');
+  const colorCheckbox = createEl('input');
+  colorCheckbox.type = 'checkbox';
+  colorCheckbox.setAttribute('aria-label', '颜色干扰');
+  colorLabel.append(colorCheckbox, createEl('span', undefined, '颜色干扰'));
+
+  const rotationField = field('旋转');
+  const rotationSelect = createEl('select', 'sg-select');
+  rotationSelect.setAttribute('aria-label', '旋转速度');
+  const rotationOptions: Array<[RotationSpeed, string]> = [
+    ['off', '关闭'],
+    ['slow', '慢速'],
+    ['medium', '中速'],
+    ['fast', '快速'],
+  ];
+  for (const [value, label] of rotationOptions) {
+    const option = createEl('option', undefined, label);
+    option.value = value;
+    rotationSelect.append(option);
+  }
+  rotationField.wrapper.append(rotationSelect);
+
+  const reduceLabel = createEl('label', 'sg-check');
+  const reduceMotionCheckbox = createEl('input');
+  reduceMotionCheckbox.type = 'checkbox';
+  reduceMotionCheckbox.setAttribute('aria-label', '减少动态效果（关闭旋转）');
+  reduceLabel.append(reduceMotionCheckbox, createEl('span', undefined, '减少动态效果 / 关闭旋转'));
+  const preferenceNoteEl = createEl(
+    'p',
+    'sg-note',
+    '训练中会锁定玩法设置。颜色、盘面与旋转可独立调整；开启“减少动态效果”后关闭自转和抖动。',
+  );
+  moreContentEl.append(
+    durationField.wrapper,
+    prepField.wrapper,
+    patternField.wrapper,
+    interferenceGroupEl,
+    colorLabel,
+    rotationField.wrapper,
+    reduceLabel,
+    preferenceNoteEl,
+  );
+  moreDetailsEl.append(moreContentEl);
 
   const trainEl = createEl('section', 'sg-train');
   trainEl.setAttribute('aria-label', '训练区');
@@ -273,6 +376,20 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const targetLabelEl = createEl('span', undefined, '下一个数字');
   const targetValueEl = createEl('strong', undefined, '—');
   targetEl.append(targetLabelEl, targetValueEl);
+
+  const hudEl = createEl('div', 'sg-hud');
+  hudEl.append(targetEl, metaEl);
+
+  const progressEl = createEl('div', 'sg-progress');
+  progressEl.setAttribute('role', 'progressbar');
+  progressEl.setAttribute('aria-label', '本轮进度');
+  progressEl.setAttribute('aria-valuemin', '0');
+  progressEl.setAttribute('aria-valuemax', '0');
+  progressEl.setAttribute('aria-valuenow', '0');
+  progressEl.setAttribute('aria-valuetext', '0/0');
+  const progressFillEl = createEl('div', 'sg-progress__fill');
+  const progressTextEl = createEl('span', 'sg-progress__text', '0 / 0');
+  progressEl.append(progressFillEl, progressTextEl);
 
   const boardWrapEl = createEl('div', 'sg-board-wrap');
   const boardEl = createEl('div', 'sg-board');
@@ -298,8 +415,14 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   cancelBtn.type = 'button';
   cancelBtn.setAttribute('aria-label', '取消本次准备（不记成绩）');
   actionsEl.append(primaryBtn, restartBtn, cancelBtn);
-  trainEl.append(metaEl, targetEl, boardWrapEl, statusEl, hintEl, actionsEl);
-  root.append(trainEl);
+  trainEl.append(hudEl, progressEl, boardWrapEl, statusEl, hintEl);
+
+  const topbarEl = createEl('div', 'sg-topbar');
+  topbarEl.append(fieldsEl, moreDetailsEl, actionsEl);
+  root.append(topbarEl, trainEl);
+
+  const dashboardEl = createEl('div', 'sg-dashboard');
+  root.append(dashboardEl);
 
   const statsPanel = createEl('section', 'sg-panel');
   statsPanel.setAttribute('aria-label', '打卡统计');
@@ -333,7 +456,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   tile('总训练天数', 'totalDays');
   tile('总训练组数', 'totalGroups');
   statsPanel.append(tilesEl);
-  root.append(statsPanel);
+  dashboardEl.append(statsPanel);
 
   const bestPanel = createEl('section', 'sg-panel');
   bestPanel.setAttribute('aria-label', '最佳记录');
@@ -357,7 +480,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   allBestWrap.append(allBestTable);
   allBestDetails.append(allBestWrap);
   bestPanel.append(allBestDetails);
-  root.append(bestPanel);
+  dashboardEl.append(bestPanel);
 
   const recentPanel = createEl('section', 'sg-panel');
   recentPanel.setAttribute('aria-label', '最近成绩');
@@ -366,7 +489,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const recentListEl = createEl('ol', 'sg-recent');
   const recentEmptyEl = createEl('p', 'sg-empty', '当前配置还没有训练记录。');
   recentPanel.append(recentCaptionEl, recentListEl, recentEmptyEl);
-  root.append(recentPanel);
+  dashboardEl.append(recentPanel);
 
   const calendarDetails = createEl('details', 'sg-panel');
   calendarDetails.append(createEl('summary', undefined, '月历热力图与打卡'));
@@ -395,7 +518,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const dayDetailEl = createEl('div', 'sg-day');
   calendarBody.append(calendarNavEl, weekdaysEl, calendarGridEl, dayDetailEl);
   calendarDetails.append(calendarBody);
-  root.append(calendarDetails);
+  dashboardEl.append(calendarDetails);
 
   const settingsDetails = createEl('details', 'sg-panel');
   settingsDetails.append(createEl('summary', undefined, '设置与数据'));
@@ -429,7 +552,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   );
   settingsContentEl.append(goalField.wrapper, makeupLabel, dataActionsEl, privacyEl);
   settingsDetails.append(settingsContentEl);
-  root.append(settingsDetails);
+  dashboardEl.append(settingsDetails);
 
   // Runtime state -----------------------------------------------------------
   let lastTickAt = env.now();
@@ -439,7 +562,113 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let revokeTimer: number | null = null;
   let cellButtons: HTMLButtonElement[] = [];
   let renderedGridSignature = '';
+  let renderedLayoutKey = '';
+  let renderedOverlaySignature = '';
   const wrongTimers = new Map<number, number>();
+  let frameHandle: number | null = null;
+  let lastFrameAt = 0;
+  let rotationDeg = 0;
+  let rotationBoost = 0;
+  const cellTints = ['#ffffff', '#eef6ff', '#fff7e6', '#f2fff5', '#fdf2ff', '#fff1f2'];
+
+  function isSettingsLocked(): boolean {
+    return state.phase === 'preparing' || state.phase === 'running' || state.phase === 'paused';
+  }
+
+  function reducedMotionActive(): boolean {
+    if (preferences.reduceMotion) return true;
+    try {
+      return (
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function rotationSpeed(): RotationSpeed {
+    return reducedMotionActive() ? 'off' : preferences.rotationSpeed;
+  }
+
+  function applyBoardRotation(): void {
+    if (Math.abs(rotationDeg) < 0.01) {
+      boardEl.style.transform = '';
+      return;
+    }
+    const radians = (rotationDeg * Math.PI) / 180;
+    // A circular board has no corners to clip while spinning, so keep it at
+    // full size; rotated rectangular layouts shrink just enough to stay inside
+    // their square stage without ever scrolling the panel.
+    const fit =
+      preferences.pattern === 'circle'
+        ? 1
+        : 1 / (Math.abs(Math.cos(radians)) + Math.abs(Math.sin(radians)));
+    boardEl.style.transform = `rotate(${rotationDeg.toFixed(2)}deg) scale(${fit.toFixed(4)})`;
+  }
+
+  function resetBoardRotation(): void {
+    rotationDeg = 0;
+    rotationBoost = 0;
+    applyBoardRotation();
+  }
+
+  function stepRotationFrame(): void {
+    frameHandle = null;
+    if (disposed) return;
+    const now = env.now();
+    const dt = lastFrameAt === 0 ? 0 : Math.min(64, Math.max(0, now - lastFrameAt));
+    lastFrameAt = now;
+    let changed = false;
+    if (dt > 0 && state.phase === 'running') {
+      const degreesPerSecond = ROTATION_DEGREES_PER_SECOND[rotationSpeed()];
+      if (degreesPerSecond > 0) {
+        rotationDeg += (degreesPerSecond * dt) / 1000;
+        changed = true;
+      }
+      if (rotationBoost !== 0) {
+        const maxStep = (150 * dt) / 1000;
+        const step = Math.sign(rotationBoost) * Math.min(Math.abs(rotationBoost), maxStep);
+        rotationDeg += step;
+        rotationBoost -= step;
+        if (Math.abs(rotationBoost) < 0.01) rotationBoost = 0;
+        changed = true;
+      }
+    }
+    if (changed) applyBoardRotation();
+    const stillSpinning =
+      state.phase === 'running' && ROTATION_DEGREES_PER_SECOND[rotationSpeed()] > 0;
+    const pendingBoost = state.phase === 'running' && rotationBoost !== 0;
+    if ((stillSpinning || pendingBoost) && typeof window.requestAnimationFrame === 'function') {
+      frameHandle = window.requestAnimationFrame(stepRotationFrame);
+    } else if (!stillSpinning && !pendingBoost) {
+      lastFrameAt = 0;
+    }
+  }
+
+  function ensureRotationLoop(): void {
+    if (disposed || frameHandle !== null) return;
+    if (typeof window.requestAnimationFrame !== 'function') return;
+    if (state.phase !== 'running') return;
+    const shouldRun = ROTATION_DEGREES_PER_SECOND[rotationSpeed()] > 0 || rotationBoost !== 0;
+    if (!shouldRun) return;
+    lastFrameAt = env.now();
+    frameHandle = window.requestAnimationFrame(stepRotationFrame);
+  }
+
+  function triggerStepRotation(kind: 'click' | 'round'): void {
+    if (rotationSpeed() === 'off') return;
+    const magnitude = kind === 'round' ? 35 + env.rng() * 35 : 10 + env.rng() * 14;
+    const direction = env.rng() < 0.5 ? -1 : 1;
+    const delta = direction * magnitude;
+    if (typeof window.requestAnimationFrame === 'function') {
+      rotationBoost += delta;
+      ensureRotationLoop();
+    } else {
+      rotationDeg += delta;
+      applyBoardRotation();
+    }
+  }
 
   function todayKey(): string {
     return toDateKey(env.now());
@@ -457,6 +686,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     if (loadMessage !== null) parts.push(loadMessage);
     if (saveFailed)
       parts.push('本地保存失败，当前更改只保留在此页面，请检查浏览器存储空间或权限。');
+    if (preferencesSaveFailed) parts.push('界面偏好保存失败，当前仅在本次页面生效。');
     if (actionMessage !== null) parts.push(actionMessage);
     noticeEl.hidden = parts.length === 0;
     setText(noticeEl, parts.join(' '));
@@ -473,15 +703,20 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       window.clearTimeout(hintTimer);
       hintTimer = null;
     }
+    hintEl.classList.remove('sg-hint--show');
     setText(hintEl, '');
   }
 
   function showHint(message: string): void {
     if (hintTimer !== null) window.clearTimeout(hintTimer);
+    hintEl.classList.add('sg-hint--show');
     setText(hintEl, message);
     hintTimer = window.setTimeout(() => {
       hintTimer = null;
-      if (!disposed) setText(hintEl, '');
+      if (!disposed) {
+        hintEl.classList.remove('sg-hint--show');
+        setText(hintEl, '');
+      }
     }, 3000);
   }
 
@@ -503,6 +738,11 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   function renderTraining(): void {
     const config = state.config;
     const phase = state.phase;
+    const activePhase = phase === 'preparing' || phase === 'running' || phase === 'paused';
+    root.dataset.phase = phase;
+    root.dataset.training = String(activePhase);
+    root.dataset.pattern = preferences.pattern;
+    root.dataset.reduceMotion = String(reducedMotionActive());
 
     setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
     setText(metaModeEl, config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`);
@@ -519,22 +759,74 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       targetValueEl,
       phase === 'idle' ? '—' : phase === 'finished' ? '完成' : String(state.expected),
     );
+    setText(targetLabelEl, phase === 'finished' ? '本组已结束' : '下一个数字');
 
-    const signature = `${config.difficulty}:${state.grid.join(',')}`;
+    const signature = `${preferences.pattern}:${preferences.colorInterference ? 'c' : 'n'}:${config.difficulty}:${state.grid.join(',')}`;
     if (signature !== renderedGridSignature) {
       renderedGridSignature = signature;
       for (const timer of wrongTimers.values()) window.clearTimeout(timer);
       wrongTimers.clear();
       boardEl.textContent = '';
+      const layoutKey = `${preferences.pattern}:${config.difficulty}`;
+      if (layoutKey !== renderedLayoutKey) {
+        renderedLayoutKey = layoutKey;
+        resetBoardRotation();
+      }
+      boardEl.className = `sg-board sg-board--${preferences.pattern}`;
+      boardEl.dataset.pattern = preferences.pattern;
       boardEl.style.setProperty('--sg-cols', String(config.difficulty));
-      boardEl.setAttribute('aria-label', `数字方格，${config.difficulty}×${config.difficulty}`);
+      boardEl.style.setProperty('--sg-n', String(state.grid.length));
+      const patternLabel =
+        preferences.pattern === 'irregular'
+          ? '不规则数字盘'
+          : preferences.pattern === 'circle'
+            ? '圆盘数字盘'
+            : '数字方格';
+      boardEl.setAttribute(
+        'aria-label',
+        `${patternLabel}，${config.difficulty}×${config.difficulty}`,
+      );
+      const layout = generateBoardLayout(preferences.pattern, state.grid);
       const buttons: HTMLButtonElement[] = [];
-      for (const value of state.grid) {
+      for (const cellLayout of layout.cells) {
         const button = createEl('button', 'sg-cell');
         button.type = 'button';
-        button.dataset.value = String(value);
-        button.textContent = String(value);
-        button.setAttribute('aria-label', `数字 ${value}`);
+        button.dataset.value = String(cellLayout.value);
+        button.textContent = String(cellLayout.value);
+        button.setAttribute('aria-label', `数字 ${cellLayout.value}`);
+        if (preferences.colorInterference) {
+          button.dataset.tint = String(cellLayout.value % cellTints.length);
+        }
+        if (preferences.pattern !== 'grid') {
+          const center = cellLayout.center;
+          const shrink = 0.965;
+          const points = cellLayout.points.map((point) => ({
+            x: center.x + (point.x - center.x) * shrink,
+            y: center.y + (point.y - center.y) * shrink,
+          }));
+          const minX = Math.min(...points.map((point) => point.x));
+          const maxX = Math.max(...points.map((point) => point.x));
+          const minY = Math.min(...points.map((point) => point.y));
+          const maxY = Math.max(...points.map((point) => point.y));
+          const width = Math.max(maxX - minX, 1e-6);
+          const height = Math.max(maxY - minY, 1e-6);
+          button.style.position = 'absolute';
+          button.style.left = `${(minX * 100).toFixed(3)}%`;
+          button.style.top = `${(minY * 100).toFixed(3)}%`;
+          button.style.width = `${(width * 100).toFixed(3)}%`;
+          button.style.height = `${(height * 100).toFixed(3)}%`;
+          button.style.setProperty(
+            '--sg-cell-clip',
+            `polygon(${points
+              .map(
+                (point) =>
+                  `${(((point.x - minX) / width) * 100).toFixed(2)}% ${(((point.y - minY) / height) * 100).toFixed(2)}%`,
+              )
+              .join(', ')})`,
+          );
+          // Clip the button itself so its pointer hit area matches the visible polygon.
+          button.style.clipPath = 'var(--sg-cell-clip)';
+        }
         boardEl.append(button);
         buttons.push(button);
       }
@@ -544,18 +836,106 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const interactive = phase === 'running';
     if (interactive) boardEl.removeAttribute('inert');
     else boardEl.setAttribute('inert', '');
-    for (const button of cellButtons) button.disabled = !interactive;
-
-    let overlayText = '';
-    if (phase === 'preparing') {
-      overlayText = `准备 ${Math.max(1, Math.ceil(state.prepRemainingMs / 1000))}`;
-    } else if (phase === 'paused' && state.pausedFrom === 'preparing') {
-      overlayText = `已暂停（准备剩 ${Math.max(1, Math.ceil(state.prepRemainingMs / 1000))} 秒）`;
-    } else if (phase === 'paused') {
-      overlayText = '已暂停';
+    for (const button of cellButtons) {
+      const value = Number(button.dataset.value);
+      button.disabled = !interactive;
+      const done = activePhase && value < state.expected;
+      button.classList.toggle('sg-cell--done', done);
+      const isTarget = interactive && preferences.colorInterference && value === state.expected;
+      button.classList.toggle('sg-cell--target', isTarget);
+      const isAccent =
+        preferences.colorInterference && !isTarget && Number.isFinite(value) && value % 4 === 0;
+      button.classList.toggle('sg-cell--accent', isAccent);
     }
-    overlayEl.hidden = overlayText === '';
-    setText(overlayEl, overlayText);
+
+    const totalCells = config.difficulty * config.difficulty;
+    const completedCells =
+      phase === 'idle'
+        ? 0
+        : phase === 'finished'
+          ? config.mode === 'chrono'
+            ? totalCells
+            : 0
+          : Math.min(totalCells, Math.max(0, state.expected - 1));
+    const progressPercent = Math.round((completedCells / totalCells) * 100);
+    progressFillEl.style.width = `${progressPercent}%`;
+    progressEl.setAttribute('aria-valuemax', String(totalCells));
+    progressEl.setAttribute('aria-valuenow', String(completedCells));
+    progressEl.setAttribute('aria-valuetext', `${completedCells}/${totalCells}`);
+    setText(progressTextEl, `${completedCells} / ${totalCells}`);
+
+    let overlayMode: '' | 'preparing' | 'paused' | 'result' = '';
+    let overlaySignature = '';
+    if (phase === 'preparing') {
+      overlayMode = 'preparing';
+      overlaySignature = `preparing:${Math.max(1, Math.ceil(state.prepRemainingMs / 1000))}`;
+    } else if (phase === 'paused') {
+      overlayMode = 'paused';
+      overlaySignature = `paused:${
+        state.pausedFrom === 'preparing'
+          ? Math.max(1, Math.ceil(state.prepRemainingMs / 1000))
+          : 'run'
+      }`;
+    } else if (phase === 'finished') {
+      overlayMode = 'result';
+      overlaySignature = `result:${state.result?.finishedAt ?? 0}:${state.result?.rounds ?? 0}:${state.result?.totalTimeMs ?? 0}`;
+    }
+    if (overlayMode === '') {
+      overlayEl.hidden = true;
+      overlayEl.className = 'sg-overlay';
+      if (renderedOverlaySignature !== '') {
+        renderedOverlaySignature = '';
+        overlayEl.textContent = '';
+      }
+    } else {
+      overlayEl.hidden = false;
+      if (overlaySignature !== renderedOverlaySignature) {
+        renderedOverlaySignature = overlaySignature;
+        overlayEl.className = `sg-overlay sg-overlay--${overlayMode}`;
+        overlayEl.replaceChildren();
+        if (overlayMode === 'preparing') {
+          const label = createEl('span', 'sg-overlay__label', '准备');
+          const digit = createEl(
+            'strong',
+            'sg-overlay__digit',
+            String(Math.max(1, Math.ceil(state.prepRemainingMs / 1000))),
+          );
+          overlayEl.append(label, document.createTextNode(' '), digit);
+        } else if (overlayMode === 'paused') {
+          const pausedText =
+            state.pausedFrom === 'preparing'
+              ? `已暂停（准备剩 ${Math.max(1, Math.ceil(state.prepRemainingMs / 1000))} 秒）`
+              : '已暂停';
+          overlayEl.append(createEl('span', 'sg-overlay__paused', pausedText));
+        } else {
+          const result = state.result;
+          overlayEl.append(
+            createEl('strong', 'sg-overlay__title', result?.mode === 'timed' ? '时间到' : '完成！'),
+          );
+          if (result === null) {
+            overlayEl.append(createEl('p', 'sg-overlay__detail', '本组已结束。'));
+          } else if (result.mode === 'chrono') {
+            overlayEl.append(
+              createEl('p', 'sg-overlay__detail', `用时 ${formatMs(result.totalTimeMs)}`),
+              createEl('p', 'sg-overlay__sub', `错误 ${result.errors} 次`),
+            );
+          } else {
+            overlayEl.append(
+              createEl(
+                'p',
+                'sg-overlay__detail',
+                `${result.rounds} 轮 · 正确率 ${formatPercent(result.accuracy)}`,
+              ),
+              createEl(
+                'p',
+                'sg-overlay__sub',
+                `平均每轮 ${formatRoundAverage(result.averageRoundTimeMs)}`,
+              ),
+            );
+          }
+        }
+      }
+    }
 
     let statusText: string;
     switch (phase) {
@@ -614,16 +994,43 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     cancelBtn.hidden = !(phase === 'paused' && state.pausedFrom === 'preparing');
     cancelBtn.disabled = cancelBtn.hidden;
 
+    if (state.phase === 'running' && ROTATION_DEGREES_PER_SECOND[rotationSpeed()] > 0) {
+      ensureRotationLoop();
+    }
     renderTopSummary();
   }
 
   function renderControls(): void {
     const config = state.config;
+    const locked = isSettingsLocked();
+    const motionReduced = reducedMotionActive();
     modeSelect.value = config.mode;
     difficultySelect.value = String(config.difficulty);
     durationSelect.value = String(config.timedDuration);
     prepSelect.value = String(config.prepSeconds);
     durationField.wrapper.hidden = config.mode !== 'timed';
+    patternSelect.value = preferences.pattern;
+    colorCheckbox.checked = preferences.colorInterference;
+    reduceMotionCheckbox.checked = preferences.reduceMotion;
+    rotationSelect.value = motionReduced ? 'off' : preferences.rotationSpeed;
+    modeSelect.disabled = locked;
+    difficultySelect.disabled = locked;
+    durationSelect.disabled = locked;
+    prepSelect.disabled = locked;
+    patternSelect.disabled = locked;
+    colorCheckbox.disabled = locked;
+    rotationSelect.disabled = locked || preferences.reduceMotion;
+    reduceMotionCheckbox.disabled = locked;
+    const matchedLevel = matchInterferenceLevel(preferences);
+    for (const button of interferenceButtons) {
+      const pressed = matchedLevel !== null && button.dataset.level === matchedLevel;
+      button.setAttribute('aria-pressed', String(pressed));
+      button.disabled = locked;
+    }
+    root.dataset.training = String(locked);
+    root.dataset.pattern = preferences.pattern;
+    root.dataset.reduceMotion = String(motionReduced);
+    if (rotationSpeed() === 'off') resetBoardRotation();
     goalSelect.value = String(data.settings.dailyGoal);
     makeupCheckbox.checked = data.settings.manualMakeupEnabled;
   }
@@ -832,6 +1239,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       renderAll();
     } else {
       renderTraining();
+      renderControls();
     }
   }
 
@@ -903,12 +1311,19 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     flushTick();
     if (disposed || state.phase !== 'running') return;
     const beforeSeq = state.clickSeq;
+    const beforeRounds = state.roundRecords.length;
     const next = dispatch(state, { type: 'CELL', value }, env);
     if (next === state) return;
     if (next.lastClick !== null && next.lastClick.seq !== beforeSeq && !next.lastClick.correct) {
       flashWrong(value);
     }
     applyState(next);
+    if (next.lastClick !== null && next.lastClick.correct && next.phase === 'running') {
+      const roundCompleted = next.roundRecords.length > beforeRounds;
+      if (roundCompleted || next.lastClick.value % 3 === 0) {
+        triggerStepRotation(roundCompleted ? 'round' : 'click');
+      }
+    }
   }
 
   function handlePrimaryClick(): void {
@@ -1006,26 +1421,100 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     renderNotice();
   }
 
+  function updatePreferences(next: Preferences): void {
+    if (disposed) return;
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    preferences = next;
+    preferencesSaveFailed = !savePreferences(storage, preferences);
+    if (rotationSpeed() === 'off') resetBoardRotation();
+    renderAll();
+  }
+
   // Event wiring -------------------------------------------------------------
   modeSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
     const mode: Mode = modeSelect.value === 'timed' ? 'timed' : 'chrono';
     performConfigAction({ type: 'SET_MODE', mode });
   });
   difficultySelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
     const difficulty = readDifficulty(difficultySelect.value);
     if (difficulty !== null) performConfigAction({ type: 'SET_DIFFICULTY', difficulty });
   });
   durationSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
     const timedDuration = readDuration(durationSelect.value);
     if (timedDuration !== null) {
       performConfigAction({ type: 'SET_TIMED_DURATION', timedDuration });
     }
   });
   prepSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
     const prepSeconds = readPrep(prepSelect.value);
     if (prepSeconds !== null) {
       performConfigAction({ type: 'SET_PREP_SECONDS', prepSeconds });
     }
+  });
+  patternSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    const nextPattern = (BOARD_PATTERNS as readonly string[]).includes(patternSelect.value)
+      ? (patternSelect.value as BoardPattern)
+      : null;
+    if (nextPattern !== null) updatePreferences({ ...preferences, pattern: nextPattern });
+  });
+  for (const button of interferenceButtons) {
+    button.addEventListener('click', () => {
+      if (isSettingsLocked()) {
+        renderControls();
+        return;
+      }
+      const level = button.dataset.level;
+      if (level !== undefined && (INTERFERENCE_LEVELS as readonly string[]).includes(level)) {
+        updatePreferences(applyInterferencePreset(preferences, level as InterferenceLevel));
+      }
+    });
+  }
+  colorCheckbox.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    updatePreferences({ ...preferences, colorInterference: colorCheckbox.checked });
+  });
+  rotationSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    const speed = (ROTATION_SPEEDS as readonly string[]).includes(rotationSelect.value)
+      ? (rotationSelect.value as RotationSpeed)
+      : null;
+    if (speed !== null) updatePreferences({ ...preferences, rotationSpeed: speed });
+  });
+  reduceMotionCheckbox.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    updatePreferences({ ...preferences, reduceMotion: reduceMotionCheckbox.checked });
   });
   goalSelect.addEventListener('change', () => {
     const dailyGoal = readDailyGoal(goalSelect.value);
@@ -1090,6 +1579,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     clearTimer = null;
     if (revokeTimer !== null) window.clearTimeout(revokeTimer);
     revokeTimer = null;
+    if (frameHandle !== null && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(frameHandle);
+    }
+    frameHandle = null;
     for (const timer of wrongTimers.values()) window.clearTimeout(timer);
     wrongTimers.clear();
     document.removeEventListener('visibilitychange', handleVisibilityChange);

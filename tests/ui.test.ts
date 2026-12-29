@@ -3,6 +3,8 @@ import { mountSchulteGrid } from '../src/ui';
 import { BACKUP_PREFIX, DATA_KEY, createDefaultData, toDateKey } from '../src/storage';
 import type { Settings, StorageLike, StoredData } from '../src/storage';
 import type { EngineEnv } from '../src/engine';
+import { PREFERENCES_KEY } from '../src/preferences';
+import type { Preferences } from '../src/preferences';
 
 const BASE_TIME = new Date(2026, 11, 28, 10, 0, 0).getTime();
 const TODAY = '2026-12-28';
@@ -669,21 +671,240 @@ describe('Schulte grid sidebar UI', () => {
     expect(saved.days[TODAY]).toBeUndefined();
   });
 
-  it('aborts an active timed session when its config changes without recording it', () => {
+  it('locks gameplay settings while a session is active without aborting it', () => {
     const storage = prepData({ mode: 'timed', timedDuration: 30, prepSeconds: 0 });
     const ui = mountWith(storage);
     const { root } = ui;
 
     actions(root).primary.click();
+    expect(root.dataset.training).toBe('true');
+    expect(actions(root).primary.textContent).toBe('暂停');
     vi.advanceTimersByTime(5000);
     const difficultySelect = q<HTMLSelectElement>(root, 'select[aria-label="方格难度"]');
+    const modeSelect = q<HTMLSelectElement>(root, 'select[aria-label="训练模式"]');
+    const durationSelect = q<HTMLSelectElement>(root, 'select[aria-label="倒计时时长"]');
+    const prepSelect = q<HTMLSelectElement>(root, 'select[aria-label="开始前准备倒计时"]');
+    const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+    const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
+    const colorCheckbox = q<HTMLInputElement>(root, 'input[aria-label="颜色干扰"]');
+    const reduceCheckbox = q<HTMLInputElement>(
+      root,
+      'input[aria-label="减少动态效果（关闭旋转）"]',
+    );
+    for (const select of [
+      difficultySelect,
+      modeSelect,
+      durationSelect,
+      prepSelect,
+      patternSelect,
+      rotationSelect,
+    ]) {
+      expect(select.disabled, select.getAttribute('aria-label') ?? '').toBe(true);
+    }
+    expect(colorCheckbox.disabled).toBe(true);
+    expect(reduceCheckbox.disabled).toBe(true);
+    for (const button of Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-seg__btn'))) {
+      expect(button.disabled).toBe(true);
+    }
+
     difficultySelect.value = '5';
     difficultySelect.dispatchEvent(new Event('change'));
-    expect(actions(root).primary.textContent).toBe('开始');
-    expect(root.querySelectorAll('button.sg-cell')).toHaveLength(25);
+    modeSelect.value = 'chrono';
+    modeSelect.dispatchEvent(new Event('change'));
+    patternSelect.value = 'circle';
+    patternSelect.dispatchEvent(new Event('change'));
+    colorCheckbox.checked = true;
+    colorCheckbox.dispatchEvent(new Event('change'));
+    rotationSelect.value = 'fast';
+    rotationSelect.dispatchEvent(new Event('change'));
+    reduceCheckbox.checked = true;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+
+    expect(actions(root).primary.textContent).toBe('暂停');
+    expect(q(root, '.sg-target strong').textContent).toBe('1');
+    expect(root.querySelectorAll('button.sg-cell')).toHaveLength(9);
+    expect(savedData(storage).settings.difficulty).toBe(3);
+    expect(savedData(storage).settings.mode).toBe('timed');
+    expect(storage.getItem(PREFERENCES_KEY)).toBeNull();
     expect(savedData(storage).days[TODAY]).toBeUndefined();
     expect(savedData(storage).best['timed:3:30']).toBeUndefined();
-    expect(savedData(storage).settings.difficulty).toBe(5);
     expect(toDateKey(BASE_TIME)).toBe(TODAY);
+  });
+
+  for (const pattern of ['grid', 'irregular', 'circle'] as const) {
+    it(`renders a usable ${pattern} board and saves a completed run`, () => {
+      const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+      const ui = mountWith(storage);
+      const { root } = ui;
+      const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+      patternSelect.value = pattern;
+      patternSelect.dispatchEvent(new Event('change'));
+
+      expect(root.dataset.pattern).toBe(pattern);
+      expect(q(root, '.sg-board').classList.contains(`sg-board--${pattern}`)).toBe(true);
+      const cells = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'));
+      expect(cells).toHaveLength(9);
+      expect(new Set(cells.map((button) => button.dataset.value)).size).toBe(9);
+      for (const button of cells) {
+        if (pattern === 'grid') {
+          expect(button.style.getPropertyValue('--sg-cell-clip')).toBe('');
+          expect(button.style.clipPath).toBe('');
+        } else {
+          expect(button.style.position).toBe('absolute');
+          expect(button.style.getPropertyValue('--sg-cell-clip')).toMatch(/^polygon\(/);
+          expect(button.style.clipPath).toBe('var(--sg-cell-clip)');
+        }
+      }
+
+      actions(root).primary.click();
+      expect(q(root, '.sg-target strong').textContent).toBe('1');
+      finishChrono(root);
+      expect(actions(root).primary.textContent).toBe('再来一组');
+      expect(q(root, '.sg-overlay').hidden).toBe(false);
+      expect(q(root, '.sg-overlay__title').textContent).toBe('完成！');
+      expect(q(root, '.sg-progress').getAttribute('aria-valuenow')).toBe('9');
+      expect(savedData(storage).best['chrono:3']).toBeDefined();
+    });
+  }
+
+  it('applies interference presets, supports independent controls and persists preferences', () => {
+    const storage = prepData({ difficulty: 5, prepSeconds: 0 });
+    const originalData = savedData(storage);
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+    const colorCheckbox = q<HTMLInputElement>(root, 'input[aria-label="颜色干扰"]');
+    const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
+    const reduceCheckbox = q<HTMLInputElement>(
+      root,
+      'input[aria-label="减少动态效果（关闭旋转）"]',
+    );
+    const levelButton = (level: string): HTMLButtonElement =>
+      q<HTMLButtonElement>(root, `.sg-seg__btn[data-level="${level}"]`);
+
+    expect(levelButton('none').getAttribute('aria-pressed')).toBe('true');
+    levelButton('high').click();
+    expect(patternSelect.value).toBe('irregular');
+    expect(colorCheckbox.checked).toBe(true);
+    expect(rotationSelect.value).toBe('medium');
+    expect(root.dataset.pattern).toBe('irregular');
+    expect(q(root, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
+
+    colorCheckbox.checked = false;
+    colorCheckbox.dispatchEvent(new Event('change'));
+    expect(patternSelect.value).toBe('irregular');
+    expect(rotationSelect.value).toBe('medium');
+    expect(
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-seg__btn')).some(
+        (button) => button.getAttribute('aria-pressed') === 'true',
+      ),
+    ).toBe(false);
+
+    rotationSelect.value = 'fast';
+    rotationSelect.dispatchEvent(new Event('change'));
+    expect(rotationSelect.value).toBe('fast');
+    reduceCheckbox.checked = true;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(rotationSelect.disabled).toBe(true);
+    expect(rotationSelect.value).toBe('off');
+    expect(root.dataset.reduceMotion).toBe('true');
+
+    const savedPreferences = JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null') as Preferences;
+    expect(savedPreferences).toEqual({
+      pattern: 'irregular',
+      colorInterference: false,
+      rotationSpeed: 'fast',
+      reduceMotion: true,
+    });
+    expect(savedData(storage)).toEqual(originalData);
+
+    ui.unmount();
+    ui.container.remove();
+    const remounted = mountWith(storage);
+    const root2 = remounted.root;
+    expect(q<HTMLSelectElement>(root2, 'select[aria-label="盘面模式"]').value).toBe('irregular');
+    expect(q<HTMLSelectElement>(root2, 'select[aria-label="旋转速度"]').value).toBe('off');
+    expect(q<HTMLInputElement>(root2, 'input[aria-label="减少动态效果（关闭旋转）"]').checked).toBe(
+      true,
+    );
+    expect(q(root2, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
+  });
+
+  it('rotates the board with requestAnimationFrame and keeps clicks accurate', () => {
+    const frames: FrameRequestCallback[] = [];
+    const originalRaf = window.requestAnimationFrame;
+    const originalCaf = window.cancelAnimationFrame;
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: (callback: FrameRequestCallback): number => {
+        frames.push(callback);
+        return frames.length;
+      },
+    });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: () => undefined,
+    });
+    try {
+      const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+      const ui = mountWith(storage);
+      const { root } = ui;
+      const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
+      rotationSelect.value = 'slow';
+      rotationSelect.dispatchEvent(new Event('change'));
+      actions(root).primary.click();
+      expect(frames.length).toBeGreaterThan(0);
+
+      vi.advanceTimersByTime(1000);
+      const frame = frames.shift();
+      expect(frame).toBeDefined();
+      frame?.(Date.now());
+      const board = q(root, '.sg-board');
+      expect(board.style.transform).toContain('rotate(');
+      expect(board.style.transform).toContain('scale(');
+
+      cell(root, 1).click();
+      cell(root, 2).click();
+      cell(root, 3).click();
+      expect(q(root, '.sg-target strong').textContent).toBe('4');
+      expect(actions(root).primary.textContent).toBe('暂停');
+      expect(frames.length).toBeGreaterThan(0);
+    } finally {
+      Object.defineProperty(window, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: originalRaf,
+      });
+      Object.defineProperty(window, 'cancelAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: originalCaf,
+      });
+    }
+  });
+
+  it('disables rotation when reduced motion is on', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    const { root } = mountWith(storage);
+    const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
+    rotationSelect.value = 'fast';
+    rotationSelect.dispatchEvent(new Event('change'));
+    const reduceCheckbox = q<HTMLInputElement>(
+      root,
+      'input[aria-label="减少动态效果（关闭旋转）"]',
+    );
+    reduceCheckbox.checked = true;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+    actions(root).primary.click();
+    cell(root, 1).click();
+    cell(root, 2).click();
+    cell(root, 3).click();
+    expect(q(root, '.sg-target strong').textContent).toBe('4');
+    expect(q(root, '.sg-board').style.transform).toBe('');
+    cell(root, 1).click();
+    expect(q(root, '.sg-cell--wrong').textContent).toBe('1');
   });
 });

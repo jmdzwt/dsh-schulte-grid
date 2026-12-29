@@ -1,12 +1,15 @@
 # 舒尔特方格 · dsh-schulte-grid
 
-DeepSeek Harness（DSH）的舒尔特方格专注力训练插件。它提供两个入口：原生侧边栏入口（`sidebar.panellist` + `main` 插槽）与 `dsh-sidebar-suite` 3.x 标签页入口（`registerTab`）。训练界面用原生 DOM 实现，不依赖额外 UI 框架；零网络请求，所有训练数据只保存在本机 `localStorage`。
+DeepSeek Harness（DSH）的舒尔特方格专注力训练插件。它提供两个入口：原生侧边栏入口（`sidebar.panellist` + `main` 插槽）与 `dsh-sidebar-suite` 3.x 标签页入口（`registerTab`）。训练界面用原生 DOM 实现，不依赖额外 UI 框架；支持基础网格、不规则多边形、圆盘三种盘面，以及颜色 / 形状 / 旋转干扰。零网络请求，所有训练数据只保存在本机 `localStorage`。
 
 ![舒尔特方格界面预览](./image-1.png)
 
 ## 功能特性
 
 - **两种模式**：正计时（完成一局记录最快用时）与倒计时挑战（15 / 30 / 45 / 60 / 90 / 120 秒）；三档难度 3×3 / 5×5 / 7×7。
+- **三种盘面**：基础网格（3×3 / 5×5 / 7×7 规整网格）、不规则多边形（块大小与位置随机、轮廓切块）与圆盘（可读性自适应同心环 / 扇区，7×7 也能清晰显示）。所有盘面都按 1→N 顺序点击，支持正计时与倒计时。
+- **干扰设置**：颜色干扰（盘面块淡色、部分数字强调色、点错红色闪烁）、盘面 / 形状独立选择、旋转速度（关闭 / 慢速 4°/s / 中速 8°/s / 快速 16°/s）、干扰等级一键预设（无 / 低 / 中 / 高；高 = 不规则 + 颜色 + 中速旋转）。开启旋转后盘面会缓慢自转，并在每完成一轮或每点对 3 个数字后随机旋转一定角度；点击命中跟随 `transform` 保持准确。可用「减少动态效果 / 关闭旋转」停止旋转与抖动动画。
+- **训练态界面**：大号「下一个数字」、用时 / 剩余时间、进度条、准备倒计时遮罩与缩放数字、暂停遮罩、时间到 / 完成结果层；点对高亮、点错红色抖动、新纪录轻提示。主盘面占据主要视觉面积，训练时隐藏统计卡片并锁定玩法设置；空闲时可在折叠区查看打卡统计、最佳记录、最近成绩与月历。
 - **双入口**：DSH 0.4 中可通过侧边栏原生的「舒尔特方格」入口在主区域打开（`sidebar.panellist` + `main`）；同时注册 `dsh-sidebar-suite` 标签页，兼容没有原生分组能力的宿主。
 - **准备倒计时**：关闭 / 1 / 3 / 5 秒（默认 3 秒）。准备期间数字方格遮罩且禁止操作，准备时间不计入成绩；准备中可取消，训练中可暂停 / 继续 / 重新开始。
 - **自动暂停**：页面隐藏或切到后台时，准备或运行中的训练自动冻结；回到页面后由你手动继续。
@@ -63,11 +66,11 @@ dsh plugin --profile desktop add ./dsh-schulte-grid-0.1.0.tgz
 ## 使用说明
 
 1. 侧边栏点击「舒尔特方格」（原生入口，或 `dsh-sidebar-suite` 标签页入口），在主区域或标签页中开始训练。
-2. 选择训练模式、难度；倒计时模式还可选时长，准备倒计时可选关闭 / 1 / 3 / 5 秒。
+2. 选择训练模式、难度；展开「训练设置」可调倒计时时长、准备倒计时（关闭 / 1 / 3 / 5 秒）、盘面 / 形状、干扰等级、颜色干扰、旋转速度与「减少动态效果 / 关闭旋转」。
 3. 点「开始」，按 1、2、3… 的顺序点击方格中的数字；点错会红色闪烁并累计错误次数，但不会跳过当前目标。
 4. 正计时完成全部数字即完成 1 组；倒计时内可连续完成多轮，到 0 自动结算。倒计时 0 轮也会记录成绩并计入打卡。
 5. 暂停中「继续」直接恢复；「重新开始」会中止当前组、不记成绩并重新走准备；准备期可「取消」。
-6. 训练中切换难度 / 模式 / 时长 / 准备时长会立即中止当前组且不记成绩。
+6. 训练中（准备 / 运行 / 暂停）会锁定模式、难度、时长、准备倒计时、盘面与干扰设置；要调整请先结束或重新开始本组。每日目标、补卡开关与数据操作在下方「设置与数据」中修改。
 7. 在下方各面板查看打卡统计、最佳记录（可展开全部 21 项）、最近成绩与月历；展开「设置与数据」可改每日目标、开启补卡、导出 JSON 或清空数据。
 
 更详细的行为规则与界面说明见 [docs/界面与规则说明.md](./docs/界面与规则说明.md)。
@@ -75,7 +78,7 @@ dsh plugin --profile desktop add ./dsh-schulte-grid-0.1.0.tgz
 ## 数据与隐私
 
 - **无网络请求**：不调用 `fetch` / `XMLHttpRequest` / WebSocket，不加载在线字体、图片或脚本。
-- **本机存储**：仅使用 `localStorage`，键前缀 `schulte.v1.`（`schulte.v1.data`、`schulte.v1.lastBackupKey` 等）；损坏数据会备份到同前缀的独立键后再恢复默认，不静默覆盖。
+- **本机存储**：仅使用 `localStorage`，键前缀 `schulte.v1.`（`schulte.v1.data`、`schulte.v1.preferences`、`schulte.v1.lastBackupKey` 等）；训练数据与界面偏好分开保存，偏好损坏时只回退对应字段，不影响成绩数据；损坏数据会备份到同前缀的独立键后再恢复默认，不静默覆盖。
 - **导出与清空**：导出 JSON 含 `exportedAt`、`appVersion`、`schemaVersion` 与完整状态；清空需连续点击两次确认。
 - **无遥测**：不收集任何使用统计。
 
@@ -84,16 +87,18 @@ dsh plugin --profile desktop add ./dsh-schulte-grid-0.1.0.tgz
 ```text
 src/engine.ts      纯 TS 训练状态机（随机数、时钟可注入；无 DOM / 存储依赖）
 src/storage.ts     localStorage 读写、schema 校验、损坏隔离、统计与导出
+src/board.ts       三种盘面（网格 / 不规则多边形 / 圆盘）的纯几何生成与干扰常量
+src/preferences.ts 盘面、颜色、旋转、减少动态效果偏好与干扰预设（独立 localStorage 键）
 src/ui.ts          原生 DOM 渲染与事件绑定；mount 返回清理函数
 src/styles.css     跟随宿主主题变量的样式
 src/index.ts       DSH 客户端插件入口：原生 sidebar.panellist/main 入口 + sidebar-suite registerTab
 src/native.ts      React 原生图标与主区域页面（复用同一套 DOM 面板）
 src/host.ts        宿主侧空插件（bundle 占位）
 scripts/build.mjs  esbuild 生成宿主 half 与 window.__ModuleLoader__.load 客户端包
-tests/             Vitest + jsdom：engine / storage / ui / index
+tests/             Vitest + jsdom：engine / storage / board / preferences / ui / native / index
 ```
 
-状态机阶段：`idle → preparing → running ⇄ paused → finished`；页面隐藏触发自动暂停，切换配置中止当前组。共 21 个记录桶（正计时 3 个 + 倒计时 3 难度 × 6 时长 = 18 个）。
+状态机阶段：`idle → preparing → running ⇄ paused → finished`；页面隐藏触发自动暂停；玩法设置在训练中锁定。盘面布局由 `board.ts` 纯函数生成，旋转用 `requestAnimationFrame` 更新 `transform`。共 21 个记录桶（正计时 3 个 + 倒计时 3 难度 × 6 时长 = 18 个）。
 
 ## 开发
 
@@ -109,7 +114,7 @@ pnpm build
 
 说明：
 
-- `pnpm build` 同时生成 `lib/index.js`（宿主侧）与 `client/client.js`（客户端单文件 bundle，约 80 KB）。
+- `pnpm build` 同时生成 `lib/index.js`（宿主侧）与 `client/client.js`（客户端单文件 bundle，约 120 KB）。
 - 覆盖率门槛：`engine.ts` + `storage.ts` 的行 / 分支 / 函数 / 语句均 ≥ 80%（当前约 94% 语句、93% 分支）。
 - 本地运行客户端测试使用 jsdom；请确保 Node >= 20 位于 PATH 最前（可以使用 nvm、fnm 或 DSH 自带的 Node 运行时），低版本 Node 会导致 Vitest 启动失败。
 - CI 见 [.github/workflows/ci.yml](./.github/workflows/ci.yml)：Node 24 + pnpm 11.28.5，执行类型检查、lint、格式检查、构建与覆盖率测试。
