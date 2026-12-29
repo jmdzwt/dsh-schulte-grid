@@ -426,7 +426,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const topbarEl = createEl('div', 'sg-topbar');
   topbarEl.append(fieldsEl, moreDetailsEl);
 
-  const dashboardEl = createEl('div', 'sg-dashboard');
+  const dashboardEl = createEl('div', 'sg-dashboard right-panel');
 
   const statsPanel = createEl('details', 'sg-panel sg-panel--stats');
   statsPanel.setAttribute('aria-label', '打卡统计');
@@ -566,7 +566,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   dashboardEl.append(settingsDetails);
 
   const layoutEl = createEl('div', 'sg-layout');
-  const mainEl = createEl('div', 'sg-main');
+  const mainEl = createEl('div', 'sg-main left-panel');
   mainEl.append(topbarEl, trainEl);
   layoutEl.append(mainEl, dashboardEl);
   cardEl.append(layoutEl);
