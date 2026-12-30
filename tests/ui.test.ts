@@ -998,6 +998,53 @@ describe('Schulte grid sidebar UI', () => {
     expect(q<HTMLElement>(root2, '.sg-target strong').hidden).toBe(false);
   });
 
+  it('does not highlight the next target with color interference when the hint is off', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    storage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({
+        pattern: 'grid',
+        colorInterference: true,
+        rotationSpeed: 'off',
+        reduceMotion: false,
+        showNextHint: false,
+        dimClicked: false,
+      }),
+    );
+    const { root } = mountWith(storage);
+    const nextHint = q<HTMLInputElement>(root, 'input[aria-label="显示下一个数字提示"]');
+    expect(nextHint.checked).toBe(false);
+
+    actions(root).primary.click();
+    expect(root.dataset.phase).toBe('running');
+    expect(root.querySelectorAll('.sg-cell--target')).toHaveLength(0);
+    expect(cell(root, 1).classList.contains('sg-cell--target')).toBe(false);
+    expect(cell(root, 1).getAttribute('aria-label')).toBe('数字 1');
+    expect(q(root, '.sg-target > span').textContent).toBe('按 1→N 顺序点击');
+    expect(q<HTMLElement>(root, '.sg-target strong').hidden).toBe(true);
+    // Color interference still accents a non-target-dependent subset of numbers.
+    expect(cell(root, 4).classList.contains('sg-cell--accent')).toBe(true);
+    expect(cell(root, 8).classList.contains('sg-cell--accent')).toBe(true);
+
+    // Clicking the actual target must not reveal the next one while the hint stays off.
+    cell(root, 1).click();
+    expect(root.querySelectorAll('.sg-cell--target')).toHaveLength(0);
+    expect(q(root, '.sg-target > span').textContent).toBe('已找到 1/9');
+
+    // Enabling the hint explicitly restores target highlighting.
+    const resetBtn = q<HTMLButtonElement>(root, '.sg-topbar > .sg-reset');
+    resetBtn.click();
+    resetBtn.click();
+    expect(root.dataset.phase).toBe('idle');
+    nextHint.checked = true;
+    nextHint.dispatchEvent(new Event('change'));
+    actions(root).primary.click();
+    expect(cell(root, 1).classList.contains('sg-cell--target')).toBe(true);
+    expect(root.querySelectorAll('.sg-cell--target')).toHaveLength(1);
+    expect(q(root, '.sg-target > span').textContent).toBe('下一个数字');
+    expect(q<HTMLElement>(root, '.sg-target strong').hidden).toBe(false);
+  });
+
   it('clears history without resetting persisted training aid preferences', () => {
     const data = createDefaultData();
     data.days[TODAY] = { groups: 2, manualGroups: 0, best: {} };

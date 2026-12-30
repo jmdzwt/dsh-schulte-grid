@@ -917,7 +917,11 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       button.disabled = !interactive;
       const done = activePhase && value < state.expected;
       button.classList.toggle('sg-cell--done', done && preferences.dimClicked);
-      const isTarget = interactive && preferences.colorInterference && value === state.expected;
+      const isTarget =
+        interactive &&
+        preferences.showNextHint &&
+        preferences.colorInterference &&
+        value === state.expected;
       button.classList.toggle('sg-cell--target', isTarget);
       const isAccent =
         preferences.colorInterference && !isTarget && Number.isFinite(value) && value % 4 === 0;

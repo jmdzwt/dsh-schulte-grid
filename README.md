@@ -53,10 +53,10 @@ dsh plugin --profile desktop add dsh-schulte-grid
 pnpm install
 pnpm build
 pnpm pack
-dsh plugin --profile desktop add ./dsh-schulte-grid-0.2.7.tgz
+dsh plugin --profile desktop add ./dsh-schulte-grid-0.2.8.tgz
 ```
 
-> `desktop` 是 profile 名占位，请替换为你自己的 profile（如 `web`）。部分桌面壳版本不提供可用的 `dsh` CLI；此时请用方式一在插件管理中安装。当前 0.2.7 尚未发布到 npm，请使用 GitHub Release 的 `.tgz` 或本地目录。
+> `desktop` 是 profile 名占位，请替换为你自己的 profile（如 `web`）。部分桌面壳版本不提供可用的 `dsh` CLI；此时请用方式一在插件管理中安装。当前 0.2.8 尚未发布到 npm，请使用 GitHub Release 的 `.tgz` 或本地目录。
 
 ### 安装后
 

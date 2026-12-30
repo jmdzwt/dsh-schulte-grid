@@ -124,7 +124,7 @@ function corrupt(data: StoredData, mutate: (copy: StoredData) => void): StoredDa
 describe('constants, defaults and bucket keys', () => {
   it('defines versioned localStorage keys and defaults', () => {
     expect(SCHEMA_VERSION).toBe(1);
-    expect(APP_VERSION).toBe('0.2.7');
+    expect(APP_VERSION).toBe('0.2.8');
     expect(STORAGE_PREFIX).toBe('schulte.v1.');
     expect(DATA_KEY).toBe('schulte.v1.data');
     expect(BACKUP_PREFIX).toBe('schulte.v1.backup.');
@@ -1046,7 +1046,7 @@ describe('load, save, backup, clear and export', () => {
     expect(parsed).toEqual({
       format: 'schulte.v1.export',
       exportedAt: '2026-01-02T03:04:05.000Z',
-      appVersion: '0.2.7',
+      appVersion: '0.2.8',
       schemaVersion: 1,
       data,
     });
