@@ -1,12 +1,13 @@
 import styles from './styles.css';
 import {
   BOARD_PATTERNS,
+  CIRCLE_ROTATION_MODES,
   INTERFERENCE_LEVELS,
   ROTATION_DEGREES_PER_SECOND,
   ROTATION_SPEEDS,
   generateBoardLayout,
 } from './board';
-import type { BoardPattern, InterferenceLevel, RotationSpeed } from './board';
+import type { BoardPattern, CircleRotationMode, InterferenceLevel, RotationSpeed } from './board';
 import {
   PREFERENCES_KEY,
   applyInterferencePreset,
@@ -338,7 +339,22 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   dimClickedCheckbox.setAttribute('aria-label', '已点击数字置灰');
   dimClickedLabel.append(dimClickedCheckbox, createEl('span', undefined, '已点击数字置灰'));
 
-  const rotationField = field('旋转');
+  const rotationModeField = field('旋转模式');
+  const rotationModeSelect = createEl('select', 'sg-select');
+  rotationModeSelect.setAttribute('aria-label', '旋转模式');
+  const rotationModeOptions: Array<[CircleRotationMode, string]> = [
+    ['off', '关闭'],
+    ['same', '同向旋转'],
+    ['reverse', '内外反向旋转'],
+  ];
+  for (const [value, label] of rotationModeOptions) {
+    const option = createEl('option', undefined, label);
+    option.value = value;
+    rotationModeSelect.append(option);
+  }
+  rotationModeField.wrapper.append(rotationModeSelect);
+
+  const rotationField = field('旋转速度');
   const rotationSelect = createEl('select', 'sg-select');
   rotationSelect.setAttribute('aria-label', '旋转速度');
   const rotationOptions: Array<[RotationSpeed, string]> = [
@@ -362,7 +378,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const preferenceNoteEl = createEl(
     'p',
     'sg-note',
-    '训练中会锁定玩法设置。颜色、盘面与旋转可独立调整；开启“减少动态效果”后关闭自转和抖动。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
+    '训练中会锁定玩法设置。颜色、盘面与旋转可独立调整；开启“减少动态效果”后关闭自转和抖动。旋转模式仅对圆盘生效，“内外反向旋转”让相邻圆环反向转动。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
   );
   moreContentEl.append(
     durationField.wrapper,
@@ -372,6 +388,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     colorLabel,
     nextHintLabel,
     dimClickedLabel,
+    rotationModeField.wrapper,
     rotationField.wrapper,
     reduceLabel,
     preferenceNoteEl,
@@ -429,13 +446,16 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const actionsEl = createEl('div', 'sg-actions');
   const primaryBtn = createEl('button', 'sg-btn sg-btn--primary');
   primaryBtn.type = 'button';
+  const endBtn = createEl('button', 'sg-btn sg-btn--end', '结束');
+  endBtn.type = 'button';
+  endBtn.setAttribute('aria-label', '结束当前训练并回到待机状态');
   const restartBtn = createEl('button', 'sg-btn', '重新开始');
   restartBtn.type = 'button';
   restartBtn.setAttribute('aria-label', '重新开始训练（当前这组不记成绩）');
   const cancelBtn = createEl('button', 'sg-btn', '取消');
   cancelBtn.type = 'button';
   cancelBtn.setAttribute('aria-label', '取消本次准备（不记成绩）');
-  actionsEl.append(primaryBtn, restartBtn, cancelBtn);
+  actionsEl.append(primaryBtn, endBtn, restartBtn, cancelBtn);
   trainEl.append(hudEl, boardWrapEl, statusEl, hintEl, actionsEl);
 
   const topbarEl = createEl('div', 'sg-topbar');
@@ -597,9 +617,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let resetTimer: number | null = null;
   let resetArmed = false;
   let revokeTimer: number | null = null;
+  let lastResultIsNewBest = false;
   let cellButtons: HTMLButtonElement[] = [];
+  let ringEls: HTMLDivElement[] = [];
   let renderedGridSignature = '';
-  let renderedLayoutKey = '';
   let renderedOverlaySignature = '';
   const wrongTimers = new Map<number, number>();
   const hitTimers = new Map<number, number>();
@@ -629,25 +650,44 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     return reducedMotionActive() ? 'off' : preferences.rotationSpeed;
   }
 
+  function rotationMotionEnabled(): boolean {
+    if (rotationSpeed() === 'off') return false;
+    // The new ring mode (including "off") only governs circular boards. Other
+    // shapes keep their existing whole-board rotation interference.
+    return preferences.pattern !== 'circle' || preferences.rotationMode !== 'off';
+  }
+
   function applyBoardRotation(): void {
+    if (preferences.pattern === 'circle') {
+      boardEl.style.transform = '';
+      for (const group of ringEls) {
+        const ring = Number(group.dataset.ring);
+        const direction =
+          ring <= 0 ? 0 : preferences.rotationMode === 'reverse' ? (ring % 2 === 1 ? 1 : -1) : 1;
+        const angle = rotationDeg * direction;
+        group.style.transform = `rotate(${angle.toFixed(2)}deg)`;
+      }
+      return;
+    }
     if (Math.abs(rotationDeg) < 0.01) {
       boardEl.style.transform = '';
       return;
     }
     const radians = (rotationDeg * Math.PI) / 180;
-    // A circular board has no corners to clip while spinning, so keep it at
-    // full size; rotated rectangular layouts shrink just enough to stay inside
-    // their square stage without ever scrolling the panel.
-    const fit =
-      preferences.pattern === 'circle'
-        ? 1
-        : 1 / (Math.abs(Math.cos(radians)) + Math.abs(Math.sin(radians)));
+    // Rotated rectangular layouts shrink just enough to stay inside their
+    // square stage without ever scrolling the panel.
+    const fit = 1 / (Math.abs(Math.cos(radians)) + Math.abs(Math.sin(radians)));
     boardEl.style.transform = `rotate(${rotationDeg.toFixed(2)}deg) scale(${fit.toFixed(4)})`;
   }
 
   function resetBoardRotation(): void {
     rotationDeg = 0;
     rotationBoost = 0;
+    if (frameHandle !== null && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(frameHandle);
+    }
+    frameHandle = null;
+    lastFrameAt = 0;
     applyBoardRotation();
   }
 
@@ -674,8 +714,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       }
     }
     if (changed) applyBoardRotation();
-    const stillSpinning =
-      state.phase === 'running' && ROTATION_DEGREES_PER_SECOND[rotationSpeed()] > 0;
+    const stillSpinning = state.phase === 'running' && rotationMotionEnabled();
     const pendingBoost = state.phase === 'running' && rotationBoost !== 0;
     if ((stillSpinning || pendingBoost) && typeof window.requestAnimationFrame === 'function') {
       frameHandle = window.requestAnimationFrame(stepRotationFrame);
@@ -688,14 +727,14 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     if (disposed || frameHandle !== null) return;
     if (typeof window.requestAnimationFrame !== 'function') return;
     if (state.phase !== 'running') return;
-    const shouldRun = ROTATION_DEGREES_PER_SECOND[rotationSpeed()] > 0 || rotationBoost !== 0;
+    const shouldRun = rotationMotionEnabled() || rotationBoost !== 0;
     if (!shouldRun) return;
     lastFrameAt = env.now();
     frameHandle = window.requestAnimationFrame(stepRotationFrame);
   }
 
   function triggerStepRotation(kind: 'click' | 'round'): void {
-    if (rotationSpeed() === 'off') return;
+    if (!rotationMotionEnabled()) return;
     const magnitude = kind === 'round' ? 35 + env.rng() * 35 : 10 + env.rng() * 14;
     const direction = env.rng() < 0.5 ? -1 : 1;
     const delta = direction * magnitude;
@@ -792,6 +831,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.reduceMotion = String(reducedMotionActive());
     root.dataset.showNextHint = String(preferences.showNextHint);
     root.dataset.dimClicked = String(preferences.dimClicked);
+    root.dataset.rotationMode = preferences.pattern === 'circle' ? preferences.rotationMode : '';
 
     setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
     setText(metaModeEl, config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`);
@@ -831,16 +871,14 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const signature = `${preferences.pattern}:${preferences.colorInterference ? 'c' : 'n'}:${config.difficulty}:${state.grid.join(',')}`;
     if (signature !== renderedGridSignature) {
       renderedGridSignature = signature;
+      resetBoardRotation();
       for (const timer of wrongTimers.values()) window.clearTimeout(timer);
       wrongTimers.clear();
       for (const timer of hitTimers.values()) window.clearTimeout(timer);
       hitTimers.clear();
       boardEl.textContent = '';
-      const layoutKey = `${preferences.pattern}:${config.difficulty}`;
-      if (layoutKey !== renderedLayoutKey) {
-        renderedLayoutKey = layoutKey;
-        resetBoardRotation();
-      }
+      ringEls = [];
+      boardEl.style.transform = '';
       boardEl.className = `sg-board sg-board--${preferences.pattern}`;
       boardEl.dataset.pattern = preferences.pattern;
       boardEl.style.setProperty('--sg-cols', String(config.difficulty));
@@ -857,6 +895,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       );
       const layout = generateBoardLayout(preferences.pattern, state.grid);
       const buttons: HTMLButtonElement[] = [];
+      const ringGroups =
+        preferences.pattern === 'circle' ? new Map<number, HTMLDivElement>() : null;
       for (const [cellIndex, cellLayout] of layout.cells.entries()) {
         const button = createEl('button', 'sg-cell');
         button.type = 'button';
@@ -903,10 +943,28 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
           // Clip the button itself so its pointer hit area matches the visible polygon.
           button.style.clipPath = 'var(--sg-cell-clip)';
         }
-        boardEl.append(button);
+        if (ringGroups !== null) {
+          const ring = cellLayout.ring ?? 0;
+          let group = ringGroups.get(ring);
+          if (!group) {
+            group = createEl('div', 'sg-ring');
+            group.dataset.ring = String(ring);
+            ringGroups.set(ring, group);
+            boardEl.append(group);
+          }
+          group.append(button);
+        } else {
+          boardEl.append(button);
+        }
         buttons.push(button);
       }
+      if (ringGroups !== null) {
+        ringEls = Array.from(ringGroups.entries())
+          .sort((left, right) => left[0] - right[0])
+          .map(([, group]) => group);
+      }
       cellButtons = buttons;
+      applyBoardRotation();
     }
 
     const interactive = phase === 'running';
@@ -1060,12 +1118,14 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
     setText(primaryBtn, primaryLabel);
     primaryBtn.setAttribute('aria-label', primaryAria);
+    endBtn.hidden = !(phase === 'preparing' || phase === 'running' || phase === 'paused');
+    endBtn.disabled = endBtn.hidden;
     restartBtn.hidden = !(phase === 'preparing' || phase === 'running' || phase === 'paused');
     restartBtn.disabled = restartBtn.hidden;
-    cancelBtn.hidden = !(phase === 'paused' && state.pausedFrom === 'preparing');
-    cancelBtn.disabled = cancelBtn.hidden;
+    cancelBtn.hidden = true;
+    cancelBtn.disabled = true;
 
-    if (state.phase === 'running' && ROTATION_DEGREES_PER_SECOND[rotationSpeed()] > 0) {
+    if (state.phase === 'running' && rotationMotionEnabled()) {
       ensureRotationLoop();
     }
     renderTopSummary();
@@ -1086,6 +1146,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     dimClickedCheckbox.checked = preferences.dimClicked;
     reduceMotionCheckbox.checked = preferences.reduceMotion;
     rotationSelect.value = motionReduced ? 'off' : preferences.rotationSpeed;
+    rotationModeSelect.value = preferences.rotationMode;
     modeSelect.disabled = locked;
     difficultySelect.disabled = locked;
     durationSelect.disabled = locked;
@@ -1094,7 +1155,13 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     colorCheckbox.disabled = locked;
     nextHintCheckbox.disabled = locked;
     dimClickedCheckbox.disabled = locked;
-    rotationSelect.disabled = locked || preferences.reduceMotion;
+    rotationModeSelect.disabled =
+      locked || preferences.reduceMotion || preferences.pattern !== 'circle';
+    rotationModeSelect.title = preferences.pattern === 'circle' ? '' : '仅圆盘模式生效';
+    rotationSelect.disabled =
+      locked ||
+      preferences.reduceMotion ||
+      (preferences.pattern === 'circle' && preferences.rotationMode === 'off');
     reduceMotionCheckbox.disabled = locked;
     const matchedLevel = matchInterferenceLevel(preferences);
     for (const button of interferenceButtons) {
@@ -1108,7 +1175,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.reduceMotion = String(motionReduced);
     root.dataset.showNextHint = String(preferences.showNextHint);
     root.dataset.dimClicked = String(preferences.dimClicked);
-    if (rotationSpeed() === 'off') resetBoardRotation();
+    root.dataset.rotationMode = preferences.pattern === 'circle' ? preferences.rotationMode : '';
+    if (!rotationMotionEnabled()) resetBoardRotation();
     goalSelect.value = String(data.settings.dailyGoal);
     makeupCheckbox.checked = data.settings.manualMakeupEnabled;
   }
@@ -1304,6 +1372,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   function recordFinished(result: SessionResult): void {
     const summary = applySessionResult(data, result);
     data = summary.data;
+    lastResultIsNewBest = summary.isNewBest;
     persist();
     if (summary.isNewBest) showHint('新纪录！已刷新当前最佳。');
   }
@@ -1441,6 +1510,35 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
   }
 
+  function handleEndClick(): void {
+    if (disposed) return;
+    flushTick();
+    if (disposed) return;
+    if (state.phase !== 'preparing' && state.phase !== 'running' && state.phase !== 'paused')
+      return;
+    resetResetArmed();
+    lastResultIsNewBest = false;
+    const next = dispatch(state, { type: 'END' }, env);
+    if (next === state) return;
+    applyState(next);
+    if (next.phase === 'finished' && next.result !== null) {
+      const rounds = next.result.rounds;
+      const isNewBest = lastResultIsNewBest;
+      commitAction({ type: 'RESET' });
+      clearHint();
+      showHint(
+        isNewBest ? `已结束，已结算 ${rounds} 轮，刷新最佳记录。` : `已结束，已结算 ${rounds} 轮。`,
+      );
+    } else if (next.config.mode === 'timed') {
+      clearHint();
+      showHint('已结束，未完成完整轮次，成绩未记录。');
+    } else {
+      clearHint();
+      showHint('已结束，本局未完成。');
+    }
+    resetBoardRotation();
+  }
+
   function handleVisibilityChange(): void {
     if (disposed) return;
     if (document.visibilityState === 'hidden') {
@@ -1569,7 +1667,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
     preferences = next;
     preferencesSaveFailed = !savePreferences(storage, preferences);
-    if (rotationSpeed() === 'off') resetBoardRotation();
+    if (!rotationMotionEnabled()) resetBoardRotation();
     renderAll();
   }
 
@@ -1661,7 +1759,34 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const speed = (ROTATION_SPEEDS as readonly string[]).includes(rotationSelect.value)
       ? (rotationSelect.value as RotationSpeed)
       : null;
-    if (speed !== null) updatePreferences({ ...preferences, rotationSpeed: speed });
+    if (speed !== null) {
+      let next: Preferences = { ...preferences, rotationSpeed: speed };
+      if (
+        preferences.pattern === 'circle' &&
+        speed !== 'off' &&
+        preferences.rotationMode === 'off' &&
+        !preferences.reduceMotion
+      ) {
+        next = { ...next, rotationMode: 'same' };
+      }
+      updatePreferences(next);
+    }
+  });
+  rotationModeSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    const mode = (CIRCLE_ROTATION_MODES as readonly string[]).includes(rotationModeSelect.value)
+      ? (rotationModeSelect.value as CircleRotationMode)
+      : null;
+    if (mode !== null) {
+      let next: Preferences = { ...preferences, rotationMode: mode };
+      if (mode !== 'off' && preferences.rotationSpeed === 'off' && !preferences.reduceMotion) {
+        next = { ...next, rotationSpeed: 'slow' };
+      }
+      updatePreferences(next);
+    }
   });
   reduceMotionCheckbox.addEventListener('change', () => {
     if (isSettingsLocked()) {
@@ -1687,6 +1812,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   });
   boardEl.addEventListener('click', handleBoardClick);
   primaryBtn.addEventListener('click', handlePrimaryClick);
+  endBtn.addEventListener('click', handleEndClick);
   restartBtn.addEventListener('click', () => {
     resetResetArmed();
     performAction({ type: 'RESTART' });

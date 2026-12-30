@@ -85,6 +85,7 @@ export type EngineAction =
   | { type: 'RESUME' }
   | { type: 'RESTART' }
   | { type: 'CANCEL' }
+  | { type: 'END' }
   | { type: 'RESET' }
   | { type: 'HIDDEN' }
   | { type: 'CELL'; value: number }
@@ -397,6 +398,18 @@ export function dispatch(state: EngineState, action: EngineAction, env: EngineEn
         state.phase === 'preparing' ||
         (state.phase === 'paused' && state.pausedFrom === 'preparing');
       if (!preparingOrFrozenPrep) return state;
+      return resetToIdle(state, state.config, env.rng);
+    }
+    case 'END': {
+      const active =
+        state.phase === 'preparing' || state.phase === 'running' || state.phase === 'paused';
+      if (!active) return state;
+      // Timed sessions settle every completed round when ended early. Chrono
+      // runs only count when the whole 1..N sequence is completed, so an early
+      // end simply discards the in-progress attempt without a result.
+      if (state.config.mode === 'timed' && state.roundRecords.length > 0) {
+        return finalize(state, env.now(), state.totalActiveMs);
+      }
       return resetToIdle(state, state.config, env.rng);
     }
     case 'RESET': {

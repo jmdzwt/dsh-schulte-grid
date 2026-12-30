@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOARD_PATTERNS,
+  CIRCLE_ROTATION_MODES,
   ROTATION_DEGREES_PER_SECOND,
   ROTATION_SPEEDS,
   generateBoardLayout,
@@ -24,6 +25,7 @@ describe('board geometry', () => {
   it('exports all board, rotation, and speed declarations', () => {
     expect(BOARD_PATTERNS).toEqual(['grid', 'irregular', 'circle']);
     expect(ROTATION_SPEEDS).toEqual(['off', 'slow', 'medium', 'fast']);
+    expect(CIRCLE_ROTATION_MODES).toEqual(['off', 'same', 'reverse']);
     expect(ROTATION_DEGREES_PER_SECOND.off).toBe(0);
     expect(ROTATION_DEGREES_PER_SECOND.fast).toBeGreaterThan(ROTATION_DEGREES_PER_SECOND.medium);
     expect(ROTATION_DEGREES_PER_SECOND.medium).toBeGreaterThan(ROTATION_DEGREES_PER_SECOND.slow);
@@ -110,6 +112,7 @@ describe('board geometry', () => {
       expect(maxRadius).toBeGreaterThan(0.45);
       expect(totalArea).toBeCloseTo(Math.PI * 0.485 * 0.485, 2);
       const centerCell = layout.cells[0]!;
+      expect(centerCell.ring).toBe(0);
       const centerRadius =
         centerCell.points.reduce(
           (sum, point) => sum + Math.hypot(point.x - 0.5, point.y - 0.5),
@@ -121,6 +124,9 @@ describe('board geometry', () => {
       // numbers unreadable on a narrow phone panel.
       const outerAreas = ringAreas.slice(1);
       expect(Math.max(...outerAreas) / Math.min(...outerAreas)).toBeLessThan(1.5);
+      const rings = new Set(layout.cells.map((cell) => cell.ring));
+      expect(rings.size).toBe(Math.ceil((Math.sqrt(count) - 1) / 2) + 1);
+      expect(Math.min(...Array.from(rings, (ring) => ring ?? -1))).toBe(0);
     }
   });
 

@@ -7,10 +7,12 @@
 
 export type BoardPattern = 'grid' | 'irregular' | 'circle';
 export type RotationSpeed = 'off' | 'slow' | 'medium' | 'fast';
+export type CircleRotationMode = 'off' | 'same' | 'reverse';
 export type InterferenceLevel = 'none' | 'low' | 'medium' | 'high';
 
 export const BOARD_PATTERNS: readonly BoardPattern[] = ['grid', 'irregular', 'circle'];
 export const ROTATION_SPEEDS: readonly RotationSpeed[] = ['off', 'slow', 'medium', 'fast'];
+export const CIRCLE_ROTATION_MODES: readonly CircleRotationMode[] = ['off', 'same', 'reverse'];
 export const INTERFERENCE_LEVELS: readonly InterferenceLevel[] = ['none', 'low', 'medium', 'high'];
 
 /** Continuous rotation speed in degrees per second. */
@@ -31,6 +33,8 @@ export interface BoardCellLayout {
   points: BoardPoint[];
   center: BoardPoint;
   area: number;
+  /** Concentric ring index for circle boards: 0 is the centre, then inner → outer. */
+  ring?: number;
 }
 
 export interface BoardLayout {
@@ -101,10 +105,12 @@ function polygonMetrics(points: readonly BoardPoint[]): { center: BoardPoint; ar
   };
 }
 
-function makeCell(value: number, rawPoints: readonly BoardPoint[]): BoardCellLayout {
+function makeCell(value: number, rawPoints: readonly BoardPoint[], ring?: number): BoardCellLayout {
   const points = rawPoints.map(roundPoint);
   const { center, area } = polygonMetrics(points);
-  return { value, points, center: roundPoint(center), area };
+  const cell: BoardCellLayout = { value, points, center: roundPoint(center), area };
+  if (ring !== undefined) cell.ring = ring;
+  return cell;
 }
 
 function makeRegularPolygon(
@@ -328,7 +334,7 @@ function circleLayout(values: readonly number[], random: () => number): BoardLay
     angleOffset + Math.PI * 2,
     rings * 8 * ARC_STEPS_PER_SECTOR,
   );
-  cells.push(makeCell(values[valueIndex]!, centerPoints));
+  cells.push(makeCell(values[valueIndex]!, centerPoints, 0));
   valueIndex += 1;
 
   for (let ring = 0; ring < rings; ring += 1) {
@@ -342,7 +348,7 @@ function circleLayout(values: readonly number[], random: () => number): BoardLay
       const end = ringOffset + ((sector + 1) / sectorCount) * Math.PI * 2;
       const innerArc = makeCircleArc(center, innerRadius, start, end, steps);
       const outerArc = makeCircleArc(center, outerRadius, end, start, steps);
-      cells.push(makeCell(values[valueIndex]!, [...innerArc, ...outerArc]));
+      cells.push(makeCell(values[valueIndex]!, [...innerArc, ...outerArc], ring + 1));
       valueIndex += 1;
     }
   }

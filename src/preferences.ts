@@ -1,5 +1,10 @@
-import { BOARD_PATTERNS, INTERFERENCE_LEVELS, ROTATION_SPEEDS } from './board';
-import type { BoardPattern, InterferenceLevel, RotationSpeed } from './board';
+import {
+  BOARD_PATTERNS,
+  CIRCLE_ROTATION_MODES,
+  INTERFERENCE_LEVELS,
+  ROTATION_SPEEDS,
+} from './board';
+import type { BoardPattern, CircleRotationMode, InterferenceLevel, RotationSpeed } from './board';
 import { STORAGE_PREFIX } from './storage';
 import type { StorageLike } from './storage';
 
@@ -7,6 +12,7 @@ export interface Preferences {
   pattern: BoardPattern;
   colorInterference: boolean;
   rotationSpeed: RotationSpeed;
+  rotationMode: CircleRotationMode;
   reduceMotion: boolean;
   showNextHint: boolean;
   dimClicked: boolean;
@@ -18,6 +24,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pattern: 'grid',
   colorInterference: false,
   rotationSpeed: 'off',
+  rotationMode: 'same',
   reduceMotion: false,
   showNextHint: false,
   dimClicked: false,
@@ -87,6 +94,11 @@ export function loadPreferences(storage: StorageLike): Preferences {
         (ROTATION_SPEEDS as readonly string[]).includes(parsed.rotationSpeed)
           ? (parsed.rotationSpeed as RotationSpeed)
           : DEFAULT_PREFERENCES.rotationSpeed,
+      rotationMode:
+        typeof parsed.rotationMode === 'string' &&
+        (CIRCLE_ROTATION_MODES as readonly string[]).includes(parsed.rotationMode)
+          ? (parsed.rotationMode as CircleRotationMode)
+          : DEFAULT_PREFERENCES.rotationMode,
       reduceMotion:
         typeof parsed.reduceMotion === 'boolean'
           ? parsed.reduceMotion

@@ -142,15 +142,17 @@ describe('Schulte Grid layout shell', () => {
 
 function actions(root: HTMLElement): {
   primary: HTMLButtonElement;
+  end: HTMLButtonElement;
   restart: HTMLButtonElement;
   cancel: HTMLButtonElement;
 } {
   const buttons = root.querySelectorAll<HTMLButtonElement>('.sg-actions > button');
   const primary = buttons[0];
-  const restart = buttons[1];
-  const cancel = buttons[2];
-  if (!primary || !restart || !cancel) throw new Error('Missing action buttons');
-  return { primary, restart, cancel };
+  const end = buttons[1];
+  const restart = buttons[2];
+  const cancel = buttons[3];
+  if (!primary || !end || !restart || !cancel) throw new Error('Missing action buttons');
+  return { primary, end, restart, cancel };
 }
 
 function cell(root: HTMLElement, value: number): HTMLButtonElement {
@@ -883,6 +885,7 @@ describe('Schulte grid sidebar UI', () => {
       pattern: 'irregular',
       colorInterference: false,
       rotationSpeed: 'fast',
+      rotationMode: 'same',
       reduceMotion: true,
       showNextHint: false,
       dimClicked: false,
@@ -1244,5 +1247,286 @@ describe('Schulte grid sidebar UI', () => {
     expect(q(root, '.sg-board').style.transform).toBe('');
     cell(root, 1).click();
     expect(q(root, '.sg-cell--wrong').textContent).toBe('1');
+  });
+
+  it('shows End only while active and aborts chrono attempts without recording history', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 3 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const { primary, end, restart } = actions(root);
+    const before = savedData(storage);
+
+    expect(end.textContent).toBe('结束');
+    expect(end.hidden).toBe(true);
+    primary.click();
+    expect(primary.textContent).toBe('取消');
+    expect(end.hidden).toBe(false);
+    expect(restart.hidden).toBe(false);
+    vi.advanceTimersByTime(1000);
+    end.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(primary.textContent).toBe('开始');
+    expect(end.hidden).toBe(true);
+    expect(restart.hidden).toBe(true);
+    expect(q(root, '.sg-overlay').hidden).toBe(true);
+    expect(q(root, '.sg-meta__timer strong').textContent).toBe('0.0 秒');
+    expect(savedData(storage)).toEqual(before);
+    expect(q(root, '.sg-hint').textContent).toContain('已结束，本局未完成');
+
+    primary.click();
+    vi.advanceTimersByTime(3000);
+    expect(primary.textContent).toBe('暂停');
+    cell(root, 1).click();
+    expect(q(root, '.sg-target strong').textContent).toBe('2');
+    const orderBefore = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'))
+      .map((button) => button.dataset.value)
+      .join(',');
+    end.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(primary.textContent).toBe('开始');
+    expect(q(root, '.sg-hint').textContent).toContain('已结束，本局未完成');
+    const orderAfter = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'))
+      .map((button) => button.dataset.value)
+      .join(',');
+    expect(orderAfter).not.toBe(orderBefore);
+    expect(savedData(storage)).toEqual(before);
+    expect(savedData(storage).best['chrono:3']).toBeUndefined();
+    expect(savedData(storage).days[TODAY]).toBeUndefined();
+    expect(savedData(storage).recent['chrono:3']).toEqual([]);
+  });
+
+  it('settles only completed timed rounds when End is pressed', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const modeSelect = q<HTMLSelectElement>(root, 'select[aria-label="训练模式"]');
+    modeSelect.value = 'timed';
+    modeSelect.dispatchEvent(new Event('change'));
+    const { primary, end } = actions(root);
+    const before = savedData(storage);
+
+    primary.click();
+    vi.advanceTimersByTime(500);
+    cell(root, 1).click();
+    end.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(primary.textContent).toBe('开始');
+    expect(q(root, '.sg-hint').textContent).toContain('未完成完整轮次');
+    expect(savedData(storage)).toEqual(before);
+    expect(savedData(storage).days[TODAY]).toBeUndefined();
+
+    primary.click();
+    vi.advanceTimersByTime(1000);
+    finishChrono(root);
+    expect(root.dataset.phase).toBe('running');
+    vi.advanceTimersByTime(800);
+    primary.click();
+    expect(primary.textContent).toBe('继续');
+    expect(end.hidden).toBe(false);
+    end.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(primary.textContent).toBe('开始');
+    expect(end.hidden).toBe(true);
+    expect(q(root, '.sg-hint').textContent).toContain('已结算 1 轮');
+    expect(q(root, '.sg-meta__timer strong').textContent).toBe('30.0 秒');
+    const data = savedData(storage);
+    const best = data.best['timed:3:30'];
+    expect(best?.mode).toBe('timed');
+    if (best?.mode === 'timed') expect(best.rounds).toBe(1);
+    expect(data.days[TODAY]?.groups).toBe(1);
+    expect(data.recent['timed:3:30']).toHaveLength(1);
+    expect(data.recent['timed:3:30']?.[0]?.rounds).toBe(1);
+    expect(data.best['chrono:3']).toBeUndefined();
+  });
+
+  it('rotates circle rings in alternating directions and freezes, resumes and resets cleanly', () => {
+    const pending = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 0;
+    const originalRaf = window.requestAnimationFrame;
+    const originalCaf = window.cancelAnimationFrame;
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: (callback: FrameRequestCallback): number => {
+        nextFrameId += 1;
+        pending.set(nextFrameId, callback);
+        return nextFrameId;
+      },
+    });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: (id: number): void => {
+        pending.delete(id);
+      },
+    });
+    const runNextFrame = (): void => {
+      const first = pending.entries().next();
+      if (first.done) return;
+      pending.delete(first.value[0]);
+      first.value[1](Date.now());
+    };
+    const angleOf = (el: Element): number => {
+      const match = /rotate\((-?[\d.]+)deg\)/.exec((el as HTMLElement).style.transform);
+      return match ? Number(match[1]) : 0;
+    };
+    try {
+      const storage = prepData({ difficulty: 5, prepSeconds: 0 });
+      const ui = mountWith(storage);
+      const { root } = ui;
+      const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+      const rotationModeSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]');
+      const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
+      expect(rotationModeSelect.disabled).toBe(true);
+      patternSelect.value = 'circle';
+      patternSelect.dispatchEvent(new Event('change'));
+      expect(rotationModeSelect.disabled).toBe(false);
+      expect(rotationModeSelect.value).toBe('same');
+      expect(rotationSelect.value).toBe('off');
+
+      rotationModeSelect.value = 'reverse';
+      rotationModeSelect.dispatchEvent(new Event('change'));
+      expect(rotationSelect.value).toBe('slow');
+      expect(root.dataset.rotationMode).toBe('reverse');
+      expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null')).toMatchObject({
+        pattern: 'circle',
+        rotationMode: 'reverse',
+        rotationSpeed: 'slow',
+      });
+      expect(root.querySelectorAll('.sg-ring')).toHaveLength(3);
+
+      actions(root).primary.click();
+      vi.advanceTimersByTime(1000);
+      runNextFrame();
+      let rings = Array.from(root.querySelectorAll<HTMLDivElement>('.sg-ring'));
+      expect(rings.map((ring) => ring.dataset.ring)).toEqual(['0', '1', '2']);
+      expect(angleOf(rings[0]!)).toBe(0);
+      expect(angleOf(rings[1]!)).toBeGreaterThan(0);
+      expect(angleOf(rings[2]!)).toBeLessThan(0);
+      expect(Math.abs(angleOf(rings[1]!) + angleOf(rings[2]!))).toBeLessThan(0.02);
+      expect(q(root, '.sg-board').style.transform).toBe('');
+
+      cell(root, 1).click();
+      expect(q(root, '.sg-target strong').textContent).toBe('2');
+
+      actions(root).primary.click();
+      expect(actions(root).primary.textContent).toBe('继续');
+      const frozenFirst = rings[1]!.style.transform;
+      const frozenSecond = rings[2]!.style.transform;
+      vi.advanceTimersByTime(1000);
+      runNextFrame();
+      expect(rings[1]!.style.transform).toBe(frozenFirst);
+      expect(rings[2]!.style.transform).toBe(frozenSecond);
+
+      actions(root).primary.click();
+      expect(actions(root).primary.textContent).toBe('暂停');
+      const beforeResume = angleOf(rings[1]!);
+      vi.advanceTimersByTime(1000);
+      runNextFrame();
+      expect(angleOf(rings[1]!)).toBeGreaterThan(beforeResume);
+      expect(angleOf(rings[2]!)).toBeLessThan(0);
+
+      actions(root).restart.click();
+      rings = Array.from(root.querySelectorAll<HTMLDivElement>('.sg-ring'));
+      expect(rings).toHaveLength(3);
+      expect(rings.every((ring) => angleOf(ring) === 0)).toBe(true);
+      vi.advanceTimersByTime(1000);
+      runNextFrame();
+      expect(angleOf(rings[1]!)).toBeGreaterThan(0);
+
+      actions(root).end.click();
+      expect(root.dataset.phase).toBe('idle');
+      rings = Array.from(root.querySelectorAll<HTMLDivElement>('.sg-ring'));
+      expect(rings.every((ring) => angleOf(ring) === 0)).toBe(true);
+      const pendingAfterEnd = pending.size;
+      vi.advanceTimersByTime(1000);
+      expect(pending.size).toBe(pendingAfterEnd);
+      expect(q(root, '.sg-hint').textContent).toContain('已结束');
+
+      ui.unmount();
+      ui.container.remove();
+      const remounted = mountWith(storage);
+      const root2 = remounted.root;
+      expect(q<HTMLSelectElement>(root2, 'select[aria-label="旋转模式"]').value).toBe('reverse');
+      expect(q<HTMLSelectElement>(root2, 'select[aria-label="旋转速度"]').value).toBe('slow');
+    } finally {
+      Object.defineProperty(window, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: originalRaf,
+      });
+      Object.defineProperty(window, 'cancelAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: originalCaf,
+      });
+    }
+  });
+
+  it('keeps same-direction rotation on all rings and disables ring mode for irregular boards', () => {
+    const pending = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 0;
+    const originalRaf = window.requestAnimationFrame;
+    const originalCaf = window.cancelAnimationFrame;
+    Object.defineProperty(window, 'requestAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: (callback: FrameRequestCallback): number => {
+        nextFrameId += 1;
+        pending.set(nextFrameId, callback);
+        return nextFrameId;
+      },
+    });
+    Object.defineProperty(window, 'cancelAnimationFrame', {
+      configurable: true,
+      writable: true,
+      value: (id: number): void => {
+        pending.delete(id);
+      },
+    });
+    const angleOf = (el: Element): number => {
+      const match = /rotate\((-?[\d.]+)deg\)/.exec((el as HTMLElement).style.transform);
+      return match ? Number(match[1]) : 0;
+    };
+    try {
+      const storage = prepData({ difficulty: 5, prepSeconds: 0 });
+      const { root } = mountWith(storage);
+      const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+      const rotationModeSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]');
+      const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
+      patternSelect.value = 'circle';
+      patternSelect.dispatchEvent(new Event('change'));
+      rotationSelect.value = 'slow';
+      rotationSelect.dispatchEvent(new Event('change'));
+      expect(rotationModeSelect.value).toBe('same');
+      actions(root).primary.click();
+      vi.advanceTimersByTime(1000);
+      const first = pending.entries().next();
+      if (!first.done) {
+        pending.delete(first.value[0]);
+        first.value[1](Date.now());
+      }
+      const rings = Array.from(root.querySelectorAll<HTMLDivElement>('.sg-ring'));
+      expect(angleOf(rings[1]!)).toBeGreaterThan(0);
+      expect(angleOf(rings[2]!)).toBeGreaterThan(0);
+      expect(angleOf(rings[1]!)).toBeCloseTo(angleOf(rings[2]!), 5);
+      actions(root).end.click();
+
+      patternSelect.value = 'irregular';
+      patternSelect.dispatchEvent(new Event('change'));
+      expect(rotationModeSelect.disabled).toBe(true);
+      expect(q(root, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
+    } finally {
+      Object.defineProperty(window, 'requestAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: originalRaf,
+      });
+      Object.defineProperty(window, 'cancelAnimationFrame', {
+        configurable: true,
+        writable: true,
+        value: originalCaf,
+      });
+    }
   });
 });

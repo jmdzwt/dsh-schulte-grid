@@ -658,6 +658,68 @@ describe('configuration changes and aborts', () => {
     expect(changed.grid).not.toEqual(finished.grid);
   });
 
+  it('ends chrono attempts without a result in every active phase', () => {
+    for (const phase of ['preparing', 'running', 'paused'] as const) {
+      const context = setup({ prepSeconds: 3, difficulty: 3, mode: 'chrono' }, 1000);
+      let state = run(context.state, context.env, { type: 'START' });
+      if (phase !== 'preparing') {
+        state = run(state, context.env, { type: 'TICK', deltaMs: 3000 });
+        state = run(state, context.env, { type: 'CELL', value: 1 });
+      }
+      if (phase === 'paused') state = run(state, context.env, { type: 'HIDDEN' });
+      expect(state.phase).toBe(phase);
+
+      const ended = run(state, context.env, { type: 'END' });
+      expect(ended.phase).toBe('idle');
+      expect(ended.result).toBeNull();
+      expect(ended.roundRecords).toEqual([]);
+      expect(ended.expected).toBe(1);
+      expect(ended.roundTimeMs).toBe(0);
+      expect(ended.totalActiveMs).toBe(0);
+      expect(ended.correctClicks).toBe(0);
+      expect(ended.errors).toBe(0);
+      expect(ended.grid).not.toEqual(state.grid);
+    }
+  });
+
+  it('settles completed timed rounds on early end and discards zero-round attempts', () => {
+    const context = setup(
+      { prepSeconds: 0, difficulty: 3, mode: 'timed', timedDuration: 30 },
+      1000,
+    );
+    const running = run(context.state, context.env, { type: 'START' });
+    const emptyEnded = run(running, context.env, { type: 'END' });
+    expect(emptyEnded.phase).toBe('idle');
+    expect(emptyEnded.result).toBeNull();
+
+    let withRound = run(running, context.env, { type: 'TICK', deltaMs: 2000 });
+    withRound = clickAll(withRound, context.env, 3);
+    withRound = run(withRound, context.env, { type: 'TICK', deltaMs: 1300 });
+    withRound = run(withRound, context.env, { type: 'CELL', value: 1 });
+    withRound = run(withRound, context.env, { type: 'CELL', value: 9 });
+    withRound = run(withRound, context.env, { type: 'HIDDEN' });
+    expect(withRound.phase).toBe('paused');
+
+    const ended = run(withRound, context.env, { type: 'END' });
+    expect(ended.phase).toBe('finished');
+    expect(ended.result).not.toBeNull();
+    expect(ended.result?.rounds).toBe(1);
+    expect(ended.result?.totalTimeMs).toBe(3300);
+    expect(ended.result?.roundRecords).toHaveLength(1);
+    expect(ended.result?.correctClicks).toBe(10);
+    expect(ended.result?.errors).toBe(1);
+    expect(ended.result?.accuracy).toBeCloseTo(10 / 11);
+    expect(ended.timeLeftMs).toBe(26700);
+    expect(run(ended, context.env, { type: 'END' })).toBe(ended);
+  });
+
+  it('ignores END while idle and keeps finished results intact', () => {
+    const { env, state } = setup({ prepSeconds: 0, difficulty: 3 }, 1000);
+    expect(run(state, env, { type: 'END' })).toBe(state);
+    const finished = clickAll(run(state, env, { type: 'START' }), env, 3);
+    expect(run(finished, env, { type: 'END' })).toBe(finished);
+  });
+
   it('ignores out-of-range runtime setting payloads', () => {
     const { env, state } = setup();
     const invalid = [

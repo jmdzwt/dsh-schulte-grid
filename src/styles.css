@@ -2331,3 +2331,16 @@
     filter: brightness(1);
   }
 }
+
+/* Circular boards rotate each concentric ring around the board centre. */
+.sg-board--circle .sg-ring {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+  pointer-events: none;
+}
+
+.sg-board--circle .sg-ring .sg-cell {
+  pointer-events: auto;
+}

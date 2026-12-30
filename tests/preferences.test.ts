@@ -47,10 +47,12 @@ describe('gameplay preferences', () => {
     expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
     expect(DEFAULT_PREFERENCES.showNextHint).toBe(false);
     expect(DEFAULT_PREFERENCES.dimClicked).toBe(false);
+    expect(DEFAULT_PREFERENCES.rotationMode).toBe('same');
     const preferences: Preferences = {
       pattern: 'circle',
       colorInterference: true,
       rotationSpeed: 'fast',
+      rotationMode: 'reverse',
       reduceMotion: false,
       showNextHint: true,
       dimClicked: true,
@@ -72,6 +74,7 @@ describe('gameplay preferences', () => {
         pattern: 'bad',
         colorInterference: 'yes',
         rotationSpeed: 'fast',
+        rotationMode: 'sideways',
         reduceMotion: true,
       }),
     );
@@ -79,6 +82,7 @@ describe('gameplay preferences', () => {
       ...DEFAULT_PREFERENCES,
       rotationSpeed: 'fast',
       reduceMotion: true,
+      rotationMode: 'same',
     });
   });
 
