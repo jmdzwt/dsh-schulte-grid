@@ -85,6 +85,7 @@ export type EngineAction =
   | { type: 'RESUME' }
   | { type: 'RESTART' }
   | { type: 'CANCEL' }
+  | { type: 'RESET' }
   | { type: 'HIDDEN' }
   | { type: 'CELL'; value: number }
   | { type: 'TICK'; deltaMs: number }
@@ -396,6 +397,9 @@ export function dispatch(state: EngineState, action: EngineAction, env: EngineEn
         state.phase === 'preparing' ||
         (state.phase === 'paused' && state.pausedFrom === 'preparing');
       if (!preparingOrFrozenPrep) return state;
+      return resetToIdle(state, state.config, env.rng);
+    }
+    case 'RESET': {
       return resetToIdle(state, state.config, env.rng);
     }
     case 'HIDDEN': {

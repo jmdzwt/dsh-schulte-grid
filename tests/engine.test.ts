@@ -119,6 +119,14 @@ describe('idle, preparation and countdown', () => {
     expect(run(state, env, { type: 'RESTART' })).toBe(state);
     expect(run(state, env, { type: 'CANCEL' })).toBe(state);
     expect(run(state, env, { type: 'HIDDEN' })).toBe(state);
+    const reset = run(state, env, { type: 'RESET' });
+    expect(reset).not.toBe(state);
+    expect(reset.phase).toBe('idle');
+    expect(reset.grid).not.toEqual(state.grid);
+    expect(reset.totalActiveMs).toBe(0);
+    expect(reset.errors).toBe(0);
+    expect(reset.result).toBeNull();
+    expect(reset.config).toEqual(state.config);
   });
 
   it('starts with a blocking preparation countdown, then runs without consuming prep time', () => {
@@ -318,6 +326,32 @@ describe('pause, resume, hide, cancel and restart', () => {
 
     const paused = run(restarted, env, { type: 'HIDDEN' });
     expect(run(paused, env, { type: 'RESTART' }).phase).toBe('preparing');
+  });
+
+  it('resets any active or paused phase to idle with fresh counters and a new grid', () => {
+    const { env, state: initial, clock } = setup({ prepSeconds: 3, difficulty: 3 }, 1000);
+    let state = run(initial, env, { type: 'START' });
+    state = run(state, env, { type: 'TICK', deltaMs: 3000 });
+    state = run(state, env, { type: 'CELL', value: 1 });
+    state = run(state, env, { type: 'CELL', value: 99 });
+    state = run(state, env, { type: 'TICK', deltaMs: 800 });
+    const oldGrid = state.grid;
+    const paused = run(state, env, { type: 'HIDDEN' });
+    clock.now = 5000;
+    const reset = run(paused, env, { type: 'RESET' });
+    expect(reset.phase).toBe('idle');
+    expect(reset.grid).not.toEqual(oldGrid);
+    expect(reset.totalActiveMs).toBe(0);
+    expect(reset.roundTimeMs).toBe(0);
+    expect(reset.correctClicks).toBe(0);
+    expect(reset.errors).toBe(0);
+    expect(reset.lastClick).toBeNull();
+    expect(reset.result).toBeNull();
+    expect(reset.pausedFrom).toBeNull();
+    expect(reset.startedAt).toBeNull();
+    expect(reset.finishedAt).toBeNull();
+    expect(reset.prepRemainingMs).toBe(3000);
+    expect(reset.config).toEqual(paused.config);
   });
 
   it('ignores START while already active and allows a new group after finishing', () => {

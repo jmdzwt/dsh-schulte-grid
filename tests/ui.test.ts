@@ -885,6 +885,95 @@ describe('Schulte grid sidebar UI', () => {
     expect(q(root2, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
   });
 
+  it('resets the current board from the control row without touching history', () => {
+    const storage = prepData({ prepSeconds: 0 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const resetBtn = q<HTMLButtonElement>(root, '.sg-topbar > .sg-reset');
+    expect(resetBtn.textContent).toBe('重置');
+    expect(root.querySelectorAll('.sg-topbar > .sg-reset')).toHaveLength(1);
+
+    actions(root).primary.click();
+    vi.advanceTimersByTime(1000);
+    finishChrono(root);
+    expect(savedData(storage).best['chrono:3']).toBeDefined();
+    const historyBefore = savedData(storage);
+    const orderBefore = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'))
+      .map((button) => button.dataset.value)
+      .join(',');
+
+    resetBtn.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(actions(root).primary.textContent).toBe('开始');
+    expect(q(root, '.sg-target strong').textContent).toBe('1');
+    expect(q(root, '.sg-meta__timer strong').textContent).toBe('0.0 秒');
+    const orderAfter = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'))
+      .map((button) => button.dataset.value)
+      .join(',');
+    expect(orderAfter).not.toBe(orderBefore);
+    expect(savedData(storage)).toEqual(historyBefore);
+    expect(summaryValue(root, '当前最佳')).toBe('1.00 秒');
+
+    // Resetting another completed board still keeps every historical record.
+    resetBtn.click();
+    expect(savedData(storage)).toEqual(historyBefore);
+    expect(savedData(storage).recent['chrono:3']).toHaveLength(1);
+    expect(savedData(storage).days[TODAY]?.groups).toBe(1);
+  });
+
+  it('pauses and asks for confirmation when reset is clicked during a session', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const resetBtn = q<HTMLButtonElement>(root, '.sg-topbar > .sg-reset');
+
+    actions(root).primary.click();
+    vi.advanceTimersByTime(2000);
+    cell(root, 1).click();
+    expect(q(root, '.sg-target strong').textContent).toBe('2');
+    const orderBefore = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'))
+      .map((button) => button.dataset.value)
+      .join(',');
+
+    resetBtn.click();
+    expect(resetBtn.textContent).toBe('确认重置');
+    expect(root.dataset.phase).toBe('paused');
+    expect(actions(root).primary.textContent).toBe('继续');
+    expect(q(root, '.sg-overlay').textContent).toContain('已暂停');
+    expect(q(root, '.sg-target strong').textContent).toBe('2');
+    vi.advanceTimersByTime(3000);
+    expect(q(root, '.sg-meta__timer strong').textContent).toBe('2.0 秒');
+    expect(savedData(storage).best['chrono:3']).toBeUndefined();
+
+    resetBtn.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(resetBtn.textContent).toBe('重置');
+    expect(q(root, '.sg-target strong').textContent).toBe('1');
+    expect(q(root, '.sg-meta__timer strong').textContent).toBe('0.0 秒');
+    expect(actions(root).primary.textContent).toBe('开始');
+    const orderAfter = Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'))
+      .map((button) => button.dataset.value)
+      .join(',');
+    expect(orderAfter).not.toBe(orderBefore);
+    expect(savedData(storage).best['chrono:3']).toBeUndefined();
+    expect(savedData(storage).recent['chrono:3']).toEqual([]);
+    expect(savedData(storage).days[TODAY]).toBeUndefined();
+  });
+
+  it('scrolls the dashboard back to the top when a dashboard section expands', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    const { root } = mountWith(storage);
+    const dashboard = q(root, '.sg-dashboard');
+    const calendar = Array.from(
+      root.querySelectorAll<HTMLDetailsElement>('.sg-dashboard details'),
+    ).find((details) => details.querySelector('summary')?.textContent === '月历热力图与打卡');
+    if (!calendar) throw new Error('Missing calendar details');
+    dashboard.scrollTop = 240;
+    calendar.open = true;
+    calendar.dispatchEvent(new Event('toggle'));
+    expect(dashboard.scrollTop).toBe(0);
+  });
+
   it('rotates the board with requestAnimationFrame and keeps clicks accurate', () => {
     const frames: FrameRequestCallback[] = [];
     const originalRaf = window.requestAnimationFrame;

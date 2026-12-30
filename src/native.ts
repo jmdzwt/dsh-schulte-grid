@@ -51,13 +51,13 @@ export function SchulteGridPage(): React.ReactElement {
     style: {
       width: '100%',
       boxSizing: 'border-box',
-      // DSH's native main slot is a fixed-height, overflow-hidden frame.
-      // The page itself must own scrolling or content below the fold is clipped.
+      // DSH's native main slot is a fixed-height frame. The plugin root owns
+      // the layout; only the dashboard/tab panel scrolls internally.
       flex: '1 1 0%',
       height: '100%',
       minHeight: 0,
       overflowX: 'hidden',
-      overflowY: 'auto',
+      overflowY: 'hidden',
       overscrollBehavior: 'contain',
     },
   });

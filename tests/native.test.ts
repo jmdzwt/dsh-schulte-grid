@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SchulteGridPage } from '../src/native';
 
 describe('native Schulte Grid page', () => {
-  it('owns vertical scrolling inside the fixed-height DSH main slot', () => {
+  it('fills the fixed-height DSH main slot without adding an outer scrollbar', () => {
     const element = SchulteGridPage() as unknown as {
       args: [string, { className: string; style: Record<string, unknown> }];
     };
@@ -15,7 +15,7 @@ describe('native Schulte Grid page', () => {
       height: '100%',
       minHeight: 0,
       overflowX: 'hidden',
-      overflowY: 'auto',
+      overflowY: 'hidden',
       overscrollBehavior: 'contain',
     });
     expect(element.args[1].style.maxWidth).toBeUndefined();

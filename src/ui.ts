@@ -424,7 +424,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   trainEl.append(hudEl, boardWrapEl, statusEl, hintEl, actionsEl);
 
   const topbarEl = createEl('div', 'sg-topbar');
-  topbarEl.append(fieldsEl, moreDetailsEl);
+  const resetBtn = createEl('button', 'sg-btn sg-reset', '重置');
+  resetBtn.type = 'button';
+  resetBtn.setAttribute('aria-label', '重置当前训练（不删除历史记录）');
+  topbarEl.append(fieldsEl, moreDetailsEl, resetBtn);
 
   const dashboardEl = createEl('div', 'sg-dashboard right-panel');
 
@@ -576,6 +579,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let tickTimer: number | null = null;
   let hintTimer: number | null = null;
   let clearTimer: number | null = null;
+  let resetTimer: number | null = null;
+  let resetArmed = false;
   let revokeTimer: number | null = null;
   let cellButtons: HTMLButtonElement[] = [];
   let renderedGridSignature = '';
@@ -1360,6 +1365,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   function handlePrimaryClick(): void {
     flushTick();
     if (disposed) return;
+    resetResetArmed();
     switch (state.phase) {
       case 'idle':
       case 'finished':
@@ -1398,7 +1404,52 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
   }
 
+  function resetResetArmed(): void {
+    resetArmed = false;
+    resetBtn.textContent = '重置';
+    resetBtn.classList.remove('is-armed');
+    resetBtn.setAttribute('aria-label', '重置当前训练（不删除历史记录）');
+    if (resetTimer !== null) {
+      window.clearTimeout(resetTimer);
+      resetTimer = null;
+    }
+  }
+
+  function handleResetClick(): void {
+    if (disposed) return;
+    if (resetArmed) {
+      resetResetArmed();
+      clearHint();
+      performAction({ type: 'RESET' });
+      resetBoardRotation();
+      showHint('已重置当前训练，历史记录未受影响。');
+      return;
+    }
+    const activePhase =
+      state.phase === 'preparing' || state.phase === 'running' || state.phase === 'paused';
+    if (activePhase) {
+      if (state.phase === 'preparing' || state.phase === 'running') {
+        performAction({ type: 'HIDDEN' });
+      }
+      resetArmed = true;
+      resetBtn.textContent = '确认重置';
+      resetBtn.classList.add('is-armed');
+      resetBtn.setAttribute('aria-label', '再次点击确认重置当前训练（不删除历史记录）');
+      resetTimer = window.setTimeout(() => {
+        resetTimer = null;
+        if (!disposed) resetResetArmed();
+      }, 5000);
+      showHint('训练已暂停，再点一次“确认重置”将清空本轮进度与计时。');
+      return;
+    }
+    clearHint();
+    performAction({ type: 'RESET' });
+    resetBoardRotation();
+    showHint('已重新生成当前盘面，历史记录未受影响。');
+  }
+
   function handleClearClick(): void {
+    resetResetArmed();
     if (!clearArmed) {
       clearArmed = true;
       clearBtn.textContent = '再次点击确认清空';
@@ -1564,10 +1615,27 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   });
   boardEl.addEventListener('click', handleBoardClick);
   primaryBtn.addEventListener('click', handlePrimaryClick);
-  restartBtn.addEventListener('click', () => performAction({ type: 'RESTART' }));
-  cancelBtn.addEventListener('click', () => performAction({ type: 'CANCEL' }));
+  restartBtn.addEventListener('click', () => {
+    resetResetArmed();
+    performAction({ type: 'RESTART' });
+  });
+  cancelBtn.addEventListener('click', () => {
+    resetResetArmed();
+    performAction({ type: 'CANCEL' });
+  });
+  resetBtn.addEventListener('click', handleResetClick);
   exportBtn.addEventListener('click', handleExportClick);
   clearBtn.addEventListener('click', handleClearClick);
+  dashboardEl.addEventListener(
+    'toggle',
+    (event) => {
+      const target = event.target;
+      if (target instanceof HTMLDetailsElement && target.open) {
+        dashboardEl.scrollTop = 0;
+      }
+    },
+    true,
+  );
   prevMonthBtn.addEventListener('click', () => {
     const date = new Date(calendarYear, calendarMonth - 1, 1);
     calendarYear = date.getFullYear();
@@ -1608,6 +1676,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     hintTimer = null;
     if (clearTimer !== null) window.clearTimeout(clearTimer);
     clearTimer = null;
+    if (resetTimer !== null) window.clearTimeout(resetTimer);
+    resetTimer = null;
     if (revokeTimer !== null) window.clearTimeout(revokeTimer);
     revokeTimer = null;
     if (frameHandle !== null && typeof window.cancelAnimationFrame === 'function') {
