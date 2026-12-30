@@ -16,7 +16,7 @@ import type {
 } from './engine';
 
 export const SCHEMA_VERSION = 1 as const;
-export const APP_VERSION = '0.2.6';
+export const APP_VERSION = '0.2.7';
 export const STORAGE_PREFIX = 'schulte.v1.';
 export const DATA_KEY = `${STORAGE_PREFIX}data`;
 export const BACKUP_PREFIX = `${STORAGE_PREFIX}backup.`;
@@ -593,13 +593,15 @@ export function saveData(storage: StorageLike, data: StoredData): boolean {
   }
 }
 
-export function clearData(storage: StorageLike): boolean {
+export function clearData(storage: StorageLike, preserveKeys: readonly string[] = []): boolean {
   let keys: string[];
   try {
     keys = [];
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index);
-      if (key !== null && key.startsWith(STORAGE_PREFIX)) keys.push(key);
+      if (key !== null && key.startsWith(STORAGE_PREFIX) && !preserveKeys.includes(key)) {
+        keys.push(key);
+      }
     }
   } catch {
     return false;

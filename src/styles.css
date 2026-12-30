@@ -2296,3 +2296,38 @@
     overflow-anchor: auto;
   }
 }
+
+/* Optional assistance toggles in the training settings. */
+.sg-check--wide {
+  grid-column: 1 / -1;
+}
+
+.sg-target--hint-off {
+  align-items: center;
+}
+
+.sg-target strong[hidden] {
+  display: none;
+}
+
+/* Momentary correct-click feedback when the persistent dimming aid is off. */
+.schulte-grid .sg-cell.sg-cell--hit {
+  animation: sg-cell-hit 180ms ease-out;
+}
+
+@keyframes sg-cell-hit {
+  0% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+
+  35% {
+    transform: scale(1.04);
+    filter: brightness(1.08);
+  }
+
+  100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+}

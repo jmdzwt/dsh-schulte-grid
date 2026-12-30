@@ -8,6 +8,8 @@ export interface Preferences {
   colorInterference: boolean;
   rotationSpeed: RotationSpeed;
   reduceMotion: boolean;
+  showNextHint: boolean;
+  dimClicked: boolean;
 }
 
 export const PREFERENCES_KEY = `${STORAGE_PREFIX}preferences`;
@@ -17,6 +19,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   colorInterference: false,
   rotationSpeed: 'off',
   reduceMotion: false,
+  showNextHint: false,
+  dimClicked: false,
 };
 
 export type InterferencePreset = Pick<
@@ -87,6 +91,12 @@ export function loadPreferences(storage: StorageLike): Preferences {
         typeof parsed.reduceMotion === 'boolean'
           ? parsed.reduceMotion
           : DEFAULT_PREFERENCES.reduceMotion,
+      showNextHint:
+        typeof parsed.showNextHint === 'boolean'
+          ? parsed.showNextHint
+          : DEFAULT_PREFERENCES.showNextHint,
+      dimClicked:
+        typeof parsed.dimClicked === 'boolean' ? parsed.dimClicked : DEFAULT_PREFERENCES.dimClicked,
     };
   } catch {
     return { ...DEFAULT_PREFERENCES };

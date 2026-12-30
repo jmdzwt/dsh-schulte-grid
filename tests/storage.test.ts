@@ -26,6 +26,7 @@ import {
 } from '../src/storage';
 import type { BestRecord, DayStats, StorageLike, StoredData, TimedBest } from '../src/storage';
 import type { SessionResult } from '../src/engine';
+import { PREFERENCES_KEY } from '../src/preferences';
 
 class MemoryStorage implements StorageLike {
   private readonly values = new Map<string, string>();
@@ -123,7 +124,7 @@ function corrupt(data: StoredData, mutate: (copy: StoredData) => void): StoredDa
 describe('constants, defaults and bucket keys', () => {
   it('defines versioned localStorage keys and defaults', () => {
     expect(SCHEMA_VERSION).toBe(1);
-    expect(APP_VERSION).toBe('0.2.6');
+    expect(APP_VERSION).toBe('0.2.7');
     expect(STORAGE_PREFIX).toBe('schulte.v1.');
     expect(DATA_KEY).toBe('schulte.v1.data');
     expect(BACKUP_PREFIX).toBe('schulte.v1.backup.');
@@ -1016,6 +1017,19 @@ describe('load, save, backup, clear and export', () => {
     expect(clearData(unreadable)).toBe(false);
   });
 
+  it('can clear history while preserving explicitly protected preferences', () => {
+    const storage = new MemoryStorage();
+    storage.seed(DATA_KEY, '{"history":true}');
+    storage.seed(PREFERENCES_KEY, '{"dimClicked":true}');
+    storage.seed('schulte.v1.backup.1', 'backup');
+    storage.seed('other-app', 'keep');
+    expect(clearData(storage, [PREFERENCES_KEY])).toBe(true);
+    expect(storage.getItem(PREFERENCES_KEY)).toBe('{"dimClicked":true}');
+    expect(storage.getItem(DATA_KEY)).toBeNull();
+    expect(storage.getItem('schulte.v1.backup.1')).toBeNull();
+    expect(storage.getItem('other-app')).toBe('keep');
+  });
+
   it('exports the complete data with timestamp, app version and schema version', () => {
     const data = createDefaultData({ difficulty: 3 });
     data.days['2026-01-10'] = { groups: 1, manualGroups: 0, best: {} };
@@ -1032,7 +1046,7 @@ describe('load, save, backup, clear and export', () => {
     expect(parsed).toEqual({
       format: 'schulte.v1.export',
       exportedAt: '2026-01-02T03:04:05.000Z',
-      appVersion: '0.2.6',
+      appVersion: '0.2.7',
       schemaVersion: 1,
       data,
     });

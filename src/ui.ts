@@ -8,6 +8,7 @@ import {
 } from './board';
 import type { BoardPattern, InterferenceLevel, RotationSpeed } from './board';
 import {
+  PREFERENCES_KEY,
   applyInterferencePreset,
   loadPreferences,
   matchInterferenceLevel,
@@ -325,6 +326,18 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   colorCheckbox.setAttribute('aria-label', '颜色干扰');
   colorLabel.append(colorCheckbox, createEl('span', undefined, '颜色干扰'));
 
+  const nextHintLabel = createEl('label', 'sg-check sg-check--wide');
+  const nextHintCheckbox = createEl('input');
+  nextHintCheckbox.type = 'checkbox';
+  nextHintCheckbox.setAttribute('aria-label', '显示下一个数字提示');
+  nextHintLabel.append(nextHintCheckbox, createEl('span', undefined, '显示下一个数字提示'));
+
+  const dimClickedLabel = createEl('label', 'sg-check sg-check--wide');
+  const dimClickedCheckbox = createEl('input');
+  dimClickedCheckbox.type = 'checkbox';
+  dimClickedCheckbox.setAttribute('aria-label', '已点击数字置灰');
+  dimClickedLabel.append(dimClickedCheckbox, createEl('span', undefined, '已点击数字置灰'));
+
   const rotationField = field('旋转');
   const rotationSelect = createEl('select', 'sg-select');
   rotationSelect.setAttribute('aria-label', '旋转速度');
@@ -349,7 +362,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const preferenceNoteEl = createEl(
     'p',
     'sg-note',
-    '训练中会锁定玩法设置。颜色、盘面与旋转可独立调整；开启“减少动态效果”后关闭自转和抖动。',
+    '训练中会锁定玩法设置。颜色、盘面与旋转可独立调整；开启“减少动态效果”后关闭自转和抖动。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
   );
   moreContentEl.append(
     durationField.wrapper,
@@ -357,6 +370,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     patternField.wrapper,
     interferenceGroupEl,
     colorLabel,
+    nextHintLabel,
+    dimClickedLabel,
     rotationField.wrapper,
     reduceLabel,
     preferenceNoteEl,
@@ -587,6 +602,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let renderedLayoutKey = '';
   let renderedOverlaySignature = '';
   const wrongTimers = new Map<number, number>();
+  const hitTimers = new Map<number, number>();
   let frameHandle: number | null = null;
   let lastFrameAt = 0;
   let rotationDeg = 0;
@@ -774,6 +790,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.pattern = preferences.pattern;
     root.dataset.difficulty = String(config.difficulty);
     root.dataset.reduceMotion = String(reducedMotionActive());
+    root.dataset.showNextHint = String(preferences.showNextHint);
+    root.dataset.dimClicked = String(preferences.dimClicked);
 
     setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
     setText(metaModeEl, config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`);
@@ -786,14 +804,37 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
         : state.timeLeftMs;
     setText(metaTimerValueEl, formatClock(shownMs));
 
-    setText(targetValueEl, phase === 'finished' ? '完成' : String(state.expected));
-    setText(targetLabelEl, phase === 'finished' ? '本组已结束' : '下一个数字');
+    const totalCells = config.difficulty * config.difficulty;
+    const completedCells =
+      phase === 'idle'
+        ? 0
+        : phase === 'finished'
+          ? config.mode === 'chrono'
+            ? totalCells
+            : 0
+          : Math.min(totalCells, Math.max(0, state.expected - 1));
+    if (preferences.showNextHint || phase === 'finished') {
+      targetEl.classList.remove('sg-target--hint-off');
+      targetValueEl.hidden = !preferences.showNextHint;
+      setText(targetValueEl, phase === 'finished' ? '完成' : String(state.expected));
+      setText(targetLabelEl, phase === 'finished' ? '本组已结束' : '下一个数字');
+    } else {
+      targetEl.classList.add('sg-target--hint-off');
+      targetValueEl.hidden = true;
+      setText(targetValueEl, String(state.expected));
+      setText(
+        targetLabelEl,
+        completedCells > 0 ? `已找到 ${completedCells}/${totalCells}` : '按 1→N 顺序点击',
+      );
+    }
 
     const signature = `${preferences.pattern}:${preferences.colorInterference ? 'c' : 'n'}:${config.difficulty}:${state.grid.join(',')}`;
     if (signature !== renderedGridSignature) {
       renderedGridSignature = signature;
       for (const timer of wrongTimers.values()) window.clearTimeout(timer);
       wrongTimers.clear();
+      for (const timer of hitTimers.values()) window.clearTimeout(timer);
+      hitTimers.clear();
       boardEl.textContent = '';
       const layoutKey = `${preferences.pattern}:${config.difficulty}`;
       if (layoutKey !== renderedLayoutKey) {
@@ -875,7 +916,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       const value = Number(button.dataset.value);
       button.disabled = !interactive;
       const done = activePhase && value < state.expected;
-      button.classList.toggle('sg-cell--done', done);
+      button.classList.toggle('sg-cell--done', done && preferences.dimClicked);
       const isTarget = interactive && preferences.colorInterference && value === state.expected;
       button.classList.toggle('sg-cell--target', isTarget);
       const isAccent =
@@ -883,15 +924,6 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       button.classList.toggle('sg-cell--accent', isAccent);
     }
 
-    const totalCells = config.difficulty * config.difficulty;
-    const completedCells =
-      phase === 'idle'
-        ? 0
-        : phase === 'finished'
-          ? config.mode === 'chrono'
-            ? totalCells
-            : 0
-          : Math.min(totalCells, Math.max(0, state.expected - 1));
     const progressPercent = Math.round((completedCells / totalCells) * 100);
     progressFillEl.style.width = `${progressPercent}%`;
     progressEl.setAttribute('aria-valuemax', String(totalCells));
@@ -1046,6 +1078,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     durationField.wrapper.hidden = config.mode !== 'timed';
     patternSelect.value = preferences.pattern;
     colorCheckbox.checked = preferences.colorInterference;
+    nextHintCheckbox.checked = preferences.showNextHint;
+    dimClickedCheckbox.checked = preferences.dimClicked;
     reduceMotionCheckbox.checked = preferences.reduceMotion;
     rotationSelect.value = motionReduced ? 'off' : preferences.rotationSpeed;
     modeSelect.disabled = locked;
@@ -1054,6 +1088,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     prepSelect.disabled = locked;
     patternSelect.disabled = locked;
     colorCheckbox.disabled = locked;
+    nextHintCheckbox.disabled = locked;
+    dimClickedCheckbox.disabled = locked;
     rotationSelect.disabled = locked || preferences.reduceMotion;
     reduceMotionCheckbox.disabled = locked;
     const matchedLevel = matchInterferenceLevel(preferences);
@@ -1066,6 +1102,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.pattern = preferences.pattern;
     root.dataset.difficulty = String(config.difficulty);
     root.dataset.reduceMotion = String(motionReduced);
+    root.dataset.showNextHint = String(preferences.showNextHint);
+    root.dataset.dimClicked = String(preferences.dimClicked);
     if (rotationSpeed() === 'off') resetBoardRotation();
     goalSelect.value = String(data.settings.dailyGoal);
     makeupCheckbox.checked = data.settings.manualMakeupEnabled;
@@ -1337,6 +1375,20 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     wrongTimers.set(value, timer);
   }
 
+  function flashHit(value: number): void {
+    if (preferences.dimClicked) return;
+    const button = cellButtons.find((item) => item.dataset.value === String(value));
+    if (!button) return;
+    const previous = hitTimers.get(value);
+    if (previous !== undefined) window.clearTimeout(previous);
+    button.classList.add('sg-cell--hit');
+    const timer = window.setTimeout(() => {
+      button.classList.remove('sg-cell--hit');
+      hitTimers.delete(value);
+    }, 180);
+    hitTimers.set(value, timer);
+  }
+
   function handleBoardClick(event: MouseEvent): void {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -1350,13 +1402,15 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const beforeRounds = state.roundRecords.length;
     const next = dispatch(state, { type: 'CELL', value }, env);
     if (next === state) return;
-    if (next.lastClick !== null && next.lastClick.seq !== beforeSeq && !next.lastClick.correct) {
-      flashWrong(value);
-    }
+    const click = next.lastClick;
+    const newClick = click !== null && click.seq !== beforeSeq;
+    const correctClick = click !== null && newClick && click.correct;
+    if (newClick && !correctClick) flashWrong(value);
     applyState(next);
-    if (next.lastClick !== null && next.lastClick.correct && next.phase === 'running') {
+    if (correctClick) flashHit(value);
+    if (correctClick && next.phase === 'running') {
       const roundCompleted = next.roundRecords.length > beforeRounds;
-      if (roundCompleted || next.lastClick.value % 3 === 0) {
+      if (roundCompleted || value % 3 === 0) {
         triggerStepRotation(roundCompleted ? 'round' : 'click');
       }
     }
@@ -1460,7 +1514,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       return;
     }
     resetClearArmed();
-    const storageOk = clearData(storage);
+    const storageOk = clearData(storage, [PREFERENCES_KEY]);
     data = createDefaultData();
     loadMessage = null;
     actionMessage = storageOk ? null : '清空本地旧数据失败，请检查浏览器存储权限。';
@@ -1581,6 +1635,20 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
     updatePreferences({ ...preferences, colorInterference: colorCheckbox.checked });
   });
+  nextHintCheckbox.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    updatePreferences({ ...preferences, showNextHint: nextHintCheckbox.checked });
+  });
+  dimClickedCheckbox.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    updatePreferences({ ...preferences, dimClicked: dimClickedCheckbox.checked });
+  });
   rotationSelect.addEventListener('change', () => {
     if (isSettingsLocked()) {
       renderControls();
@@ -1686,6 +1754,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     frameHandle = null;
     for (const timer of wrongTimers.values()) window.clearTimeout(timer);
     wrongTimers.clear();
+    for (const timer of hitTimers.values()) window.clearTimeout(timer);
+    hitTimers.clear();
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     boardEl.removeEventListener('click', handleBoardClick);
     root.remove();

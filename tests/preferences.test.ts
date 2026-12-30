@@ -45,11 +45,15 @@ describe('gameplay preferences', () => {
   it('starts from clean defaults and round-trips valid preferences', () => {
     const storage = new MemoryStorage();
     expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
+    expect(DEFAULT_PREFERENCES.showNextHint).toBe(false);
+    expect(DEFAULT_PREFERENCES.dimClicked).toBe(false);
     const preferences: Preferences = {
       pattern: 'circle',
       colorInterference: true,
       rotationSpeed: 'fast',
       reduceMotion: false,
+      showNextHint: true,
+      dimClicked: true,
     };
     expect(savePreferences(storage, preferences)).toBe(true);
     expect(loadPreferences(storage)).toEqual(preferences);
@@ -75,6 +79,31 @@ describe('gameplay preferences', () => {
       ...DEFAULT_PREFERENCES,
       rotationSpeed: 'fast',
       reduceMotion: true,
+    });
+  });
+
+  it('keeps assistance toggles off for older saved preferences and rejects non-boolean values', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({
+        pattern: 'circle',
+        colorInterference: true,
+        rotationSpeed: 'fast',
+        reduceMotion: false,
+      }),
+    );
+    expect(loadPreferences(storage)).toEqual({
+      ...DEFAULT_PREFERENCES,
+      pattern: 'circle',
+      colorInterference: true,
+      rotationSpeed: 'fast',
+    });
+
+    storage.setItem(PREFERENCES_KEY, JSON.stringify({ showNextHint: 'yes', dimClicked: 1 }));
+    expect(loadPreferences(storage)).toMatchObject({
+      showNextHint: false,
+      dimClicked: false,
     });
   });
 

@@ -119,6 +119,10 @@ describe('Schulte Grid layout shell', () => {
     expect(container.querySelector('.schulte-grid > .sg-card .sg-layout')).not.toBeNull();
 
     expect(q(root, '.sg-hud__top .sg-target strong').textContent).toBe('1');
+    expect(q<HTMLElement>(root, '.sg-hud__top .sg-target strong').hidden).toBe(true);
+    expect(q(root, '.sg-target > span').textContent).toBe('按 1→N 顺序点击');
+    expect(q<HTMLInputElement>(root, 'input[aria-label="显示下一个数字提示"]').checked).toBe(false);
+    expect(q<HTMLInputElement>(root, 'input[aria-label="已点击数字置灰"]').checked).toBe(false);
     expect(q(root, '.sg-hud__top .sg-hud__right .sg-meta__timer strong')).not.toBeNull();
     expect(q(root, '.sg-hud__right .sg-progress__text').textContent).toBe('0/25');
     expect(q(root, '.sg-hud > .sg-meta').textContent).toContain('5×5');
@@ -725,6 +729,8 @@ describe('Schulte grid sidebar UI', () => {
     const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
     const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
     const colorCheckbox = q<HTMLInputElement>(root, 'input[aria-label="颜色干扰"]');
+    const nextHintCheckbox = q<HTMLInputElement>(root, 'input[aria-label="显示下一个数字提示"]');
+    const dimClickedCheckbox = q<HTMLInputElement>(root, 'input[aria-label="已点击数字置灰"]');
     const reduceCheckbox = q<HTMLInputElement>(
       root,
       'input[aria-label="减少动态效果（关闭旋转）"]',
@@ -740,6 +746,8 @@ describe('Schulte grid sidebar UI', () => {
       expect(select.disabled, select.getAttribute('aria-label') ?? '').toBe(true);
     }
     expect(colorCheckbox.disabled).toBe(true);
+    expect(nextHintCheckbox.disabled).toBe(true);
+    expect(dimClickedCheckbox.disabled).toBe(true);
     expect(reduceCheckbox.disabled).toBe(true);
     for (const button of Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-seg__btn'))) {
       expect(button.disabled).toBe(true);
@@ -753,6 +761,10 @@ describe('Schulte grid sidebar UI', () => {
     patternSelect.dispatchEvent(new Event('change'));
     colorCheckbox.checked = true;
     colorCheckbox.dispatchEvent(new Event('change'));
+    nextHintCheckbox.checked = true;
+    nextHintCheckbox.dispatchEvent(new Event('change'));
+    dimClickedCheckbox.checked = true;
+    dimClickedCheckbox.dispatchEvent(new Event('change'));
     rotationSelect.value = 'fast';
     rotationSelect.dispatchEvent(new Event('change'));
     reduceCheckbox.checked = true;
@@ -760,6 +772,8 @@ describe('Schulte grid sidebar UI', () => {
 
     expect(actions(root).primary.textContent).toBe('暂停');
     expect(q(root, '.sg-target strong').textContent).toBe('1');
+    expect(nextHintCheckbox.checked).toBe(false);
+    expect(dimClickedCheckbox.checked).toBe(false);
     expect(root.querySelectorAll('button.sg-cell')).toHaveLength(9);
     expect(savedData(storage).settings.difficulty).toBe(3);
     expect(savedData(storage).settings.mode).toBe('timed');
@@ -870,6 +884,8 @@ describe('Schulte grid sidebar UI', () => {
       colorInterference: false,
       rotationSpeed: 'fast',
       reduceMotion: true,
+      showNextHint: false,
+      dimClicked: false,
     });
     expect(savedData(storage)).toEqual(originalData);
 
@@ -883,6 +899,138 @@ describe('Schulte grid sidebar UI', () => {
       true,
     );
     expect(q(root2, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
+  });
+
+  it('keeps training aids off by default, gives transient feedback, and persists opt-in settings', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const nextHint = q<HTMLInputElement>(root, 'input[aria-label="显示下一个数字提示"]');
+    const dimClicked = q<HTMLInputElement>(root, 'input[aria-label="已点击数字置灰"]');
+    const targetLabel = (): HTMLElement => q(root, '.sg-target > span');
+    const targetValue = (): HTMLElement => q<HTMLElement>(root, '.sg-target strong');
+    const resetBtn = q<HTMLButtonElement>(root, '.sg-topbar > .sg-reset');
+
+    expect(nextHint.closest('.sg-more__body')).not.toBeNull();
+    expect(dimClicked.closest('.sg-more__body')).not.toBeNull();
+    expect(nextHint.checked).toBe(false);
+    expect(dimClicked.checked).toBe(false);
+    expect(targetLabel().textContent).toBe('按 1→N 顺序点击');
+    expect(targetValue().hidden).toBe(true);
+
+    actions(root).primary.click();
+    expect(root.dataset.training).toBe('true');
+    expect(nextHint.disabled).toBe(true);
+    expect(dimClicked.disabled).toBe(true);
+
+    cell(root, 1).click();
+    expect(q(root, '.sg-progress').getAttribute('aria-valuenow')).toBe('1');
+    expect(targetLabel().textContent).toBe('已找到 1/9');
+    expect(targetValue().hidden).toBe(true);
+    expect(cell(root, 1).classList.contains('sg-cell--done')).toBe(false);
+    expect(cell(root, 1).classList.contains('sg-cell--hit')).toBe(true);
+    vi.advanceTimersByTime(179);
+    expect(cell(root, 1).classList.contains('sg-cell--hit')).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(cell(root, 1).classList.contains('sg-cell--hit')).toBe(false);
+    expect(cell(root, 1).classList.contains('sg-cell--done')).toBe(false);
+
+    // Re-clicking an already-found cell is treated as a mistake and never advances progress.
+    cell(root, 1).click();
+    expect(q(root, '.sg-progress').getAttribute('aria-valuenow')).toBe('1');
+    expect(cell(root, 1).classList.contains('sg-cell--wrong')).toBe(true);
+    vi.advanceTimersByTime(380);
+    expect(cell(root, 1).classList.contains('sg-cell--wrong')).toBe(false);
+    expect(cell(root, 1).classList.contains('sg-cell--done')).toBe(false);
+
+    cell(root, 2).click();
+    expect(q(root, '.sg-progress').getAttribute('aria-valuenow')).toBe('2');
+    expect(targetLabel().textContent).toBe('已找到 2/9');
+    for (let value = 3; value <= 9; value += 1) cell(root, value).click();
+    expect(root.dataset.phase).toBe('finished');
+    expect(savedData(storage).best['chrono:3']).toBeDefined();
+
+    // Finishing unlocks the settings; the next idle board reflects the aids immediately.
+    expect(nextHint.disabled).toBe(false);
+    resetBtn.click();
+    expect(root.dataset.phase).toBe('idle');
+    nextHint.checked = true;
+    nextHint.dispatchEvent(new Event('change'));
+    expect(root.dataset.showNextHint).toBe('true');
+    expect(targetValue().hidden).toBe(false);
+    expect(targetLabel().textContent).toBe('下一个数字');
+    expect(targetValue().textContent).toBe('1');
+
+    dimClicked.checked = true;
+    dimClicked.dispatchEvent(new Event('change'));
+    expect(root.dataset.dimClicked).toBe('true');
+    expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null')).toMatchObject({
+      showNextHint: true,
+      dimClicked: true,
+    });
+
+    // Resetting the board keeps both persisted settings.
+    resetBtn.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(nextHint.checked).toBe(true);
+    expect(dimClicked.checked).toBe(true);
+    expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null')).toMatchObject({
+      showNextHint: true,
+      dimClicked: true,
+    });
+
+    ui.unmount();
+    ui.container.remove();
+    const remounted = mountWith(storage);
+    const root2 = remounted.root;
+    expect(q<HTMLInputElement>(root2, 'input[aria-label="显示下一个数字提示"]').checked).toBe(true);
+    expect(q<HTMLInputElement>(root2, 'input[aria-label="已点击数字置灰"]').checked).toBe(true);
+    expect(q<HTMLElement>(root2, '.sg-target strong').hidden).toBe(false);
+    expect(q(root2, '.sg-target > span').textContent).toBe('下一个数字');
+    expect(root2.dataset.showNextHint).toBe('true');
+    expect(root2.dataset.dimClicked).toBe('true');
+
+    actions(root2).primary.click();
+    cell(root2, 1).click();
+    expect(cell(root2, 1).classList.contains('sg-cell--done')).toBe(true);
+    expect(cell(root2, 1).classList.contains('sg-cell--hit')).toBe(false);
+    expect(q<HTMLElement>(root2, '.sg-target strong').textContent).toBe('2');
+    expect(q<HTMLElement>(root2, '.sg-target strong').hidden).toBe(false);
+  });
+
+  it('clears history without resetting persisted training aid preferences', () => {
+    const data = createDefaultData();
+    data.days[TODAY] = { groups: 2, manualGroups: 0, best: {} };
+    const storage = new MemoryStorage({
+      [DATA_KEY]: JSON.stringify(data),
+      [PREFERENCES_KEY]: JSON.stringify({
+        pattern: 'grid',
+        colorInterference: false,
+        rotationSpeed: 'off',
+        reduceMotion: false,
+        showNextHint: true,
+        dimClicked: true,
+      }),
+    });
+    const { root } = mountWith(storage);
+    const clearBtn = q<HTMLButtonElement>(root, 'button[aria-label="清空全部训练数据"]');
+
+    expect(q<HTMLInputElement>(root, 'input[aria-label="显示下一个数字提示"]').checked).toBe(true);
+    expect(q<HTMLInputElement>(root, 'input[aria-label="已点击数字置灰"]').checked).toBe(true);
+    expect(savedData(storage).days[TODAY]?.groups).toBe(2);
+
+    clearBtn.click();
+    clearBtn.click();
+    expect(savedData(storage).days).toEqual({});
+    expect(savedData(storage).best).toEqual({});
+    expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null')).toMatchObject({
+      showNextHint: true,
+      dimClicked: true,
+    });
+    expect(q<HTMLInputElement>(root, 'input[aria-label="显示下一个数字提示"]').checked).toBe(true);
+    expect(q<HTMLInputElement>(root, 'input[aria-label="已点击数字置灰"]').checked).toBe(true);
+    expect(q(root, '.sg-target > span').textContent).toBe('下一个数字');
+    expect(q(root, '.sg-target strong').textContent).toBe('1');
   });
 
   it('resets the current board from the control row without touching history', () => {
