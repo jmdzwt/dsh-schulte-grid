@@ -242,6 +242,16 @@ describe('board geometry', () => {
           if (input[index]! < expected) expect(result[index]).toBe(input[index]);
           else expect(result[index]).toBeGreaterThanOrEqual(expected);
         }
+        const twoRemaining = morphRemainingValues(input, count - 2, true, () => 0);
+        expect(twoRemaining).not.toEqual(input);
+        expect([...twoRemaining].sort((a, b) => a - b)).toEqual([...input].sort((a, b) => a - b));
+        for (let index = 0; index < count; index += 1) {
+          if (input[index]! < count - 2) expect(twoRemaining[index]).toBe(input[index]);
+          else expect(twoRemaining[index]).toBeGreaterThanOrEqual(count - 2);
+        }
+        expect(
+          twoRemaining.filter((value, index) => value !== input[index]).length,
+        ).toBeGreaterThanOrEqual(2);
         const withoutSwap = morphRemainingValues(input, expected, false, random);
         expect(withoutSwap).toEqual(input);
         expect(withoutSwap).not.toBe(input);

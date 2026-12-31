@@ -18,7 +18,7 @@ DeepSeek Harness（DSH）的舒尔特方格专注力训练插件。它提供两�
 - **最佳记录与最近成绩**：共 21 个桶（3 难度正计时 + 3 难度 × 6 倒计时时长）。正计时取最快用时；倒计时按完成轮数 → 正确率 → 平均每轮用时排序。每桶保留最近 10 条。
 - **月历热力图**：按 0 / 1 / 2 / ≥3 组着色，可切换月份；点击日期查看紧凑的当日摘要（只列有记录的模式，无记录时显示空态），底部可一键展开并定位完整的最佳记录；可在设置中开启「允许手动补卡」，仅限过去日期 +1 组。
 - **数据管理**：导出含导出时间、应用版本与 schema 版本的 JSON；清空需二次确认；损坏或未知 schema 数据会先备份再以默认数据启动。
-- **可访问性与细节**：键盘可操作、aria-live 状态播报、错误点击红色闪烁且尊重 `prefers-reduced-motion`、固定深色高对比主题；不规则 / 圆盘使用独立裁剪命中层，按钮本体不裁切，盘面重建时保留同值按钮的键盘焦点，形变换位期间盘面暂时 `inert` 防止误点。
+- **可访问性与细节**：键盘可操作、aria-live 状态播报、错误点击红色闪烁且尊重 `prefers-reduced-motion`、固定深色高对比主题；不规则 / 圆盘使用独立裁剪命中层，按钮本体不裁切，盘面重建与形变换位完成后保留同值按钮的键盘焦点，形变换位期间盘面暂时 `inert` 防止误点；训练设置弹层打开后焦点进入弹层，Tab / Shift+Tab 在弹层内循环，Esc 关闭并返回「训练设置」按钮。
 
 ## 兼容性
 
@@ -53,10 +53,10 @@ dsh plugin --profile desktop add dsh-schulte-grid
 pnpm install
 pnpm build
 pnpm pack
-dsh plugin --profile desktop add ./dsh-schulte-grid-0.3.3.tgz
+dsh plugin --profile desktop add ./dsh-schulte-grid-0.3.4.tgz
 ```
 
-> `desktop` 是 profile 名占位，请替换为你自己的 profile（如 `web`）。部分桌面壳版本不提供可用的 `dsh` CLI；此时请用方式一在插件管理中安装。当前 0.3.3 尚未发布到 npm，请使用 GitHub Release 的 `.tgz` 或本地目录。
+> `desktop` 是 profile 名占位，请替换为你自己的 profile（如 `web`）。部分桌面壳版本不提供可用的 `dsh` CLI；此时请用方式一在插件管理中安装。当前 0.3.4 尚未发布到 npm，请使用 GitHub Release 的 `.tgz` 或本地目录。
 
 ### 安装后
 

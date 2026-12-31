@@ -317,6 +317,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const moreContentEl = createEl('div', 'sg-more__body');
   moreContentEl.id = 'sg-training-settings';
   moreContentEl.hidden = true;
+  moreContentEl.tabIndex = -1;
   moreContentEl.setAttribute('role', 'dialog');
   moreContentEl.setAttribute('aria-label', '训练设置');
 
@@ -749,6 +750,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let rotationBoost = 0;
   let morphing = false;
   let morphTimer: number | null = null;
+  let morphStepRemainingMs = 0;
+  let morphStepDeadline = 0;
+  let morphFocusValue: number | null = null;
   let pendingMorph: { values: number[]; layout: BoardLayout; stage: 'out' | 'in' } | null = null;
   const cellTints = ['#f7f9fc', '#e8f2fc', '#eaf6ef', '#f1eefb', '#faf4e8', '#edf4f8'];
 
@@ -994,6 +998,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   function cancelIrregularMorph(): void {
     if (morphTimer !== null) window.clearTimeout(morphTimer);
     morphTimer = null;
+    morphStepRemainingMs = 0;
+    morphStepDeadline = 0;
+    morphFocusValue = null;
     morphing = false;
     pendingMorph = null;
     boardEl.classList.remove('sg-board--morph-out', 'sg-board--morph-in');
@@ -1002,10 +1009,22 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
 
   function scheduleMorphStep(delay: number): void {
     if (morphTimer !== null) return;
+    morphStepRemainingMs = Math.max(0, delay);
+    morphStepDeadline = env.now() + morphStepRemainingMs;
     morphTimer = window.setTimeout(() => {
       morphTimer = null;
+      morphStepRemainingMs = 0;
+      morphStepDeadline = 0;
       advanceIrregularMorph();
-    }, delay);
+    }, morphStepRemainingMs);
+  }
+
+  function freezeIrregularMorphTimer(): void {
+    if (morphTimer === null) return;
+    window.clearTimeout(morphTimer);
+    morphTimer = null;
+    morphStepRemainingMs = Math.max(0, morphStepDeadline - env.now());
+    morphStepDeadline = 0;
   }
 
   function applyMorphLayout(values: readonly number[], layout: BoardLayout): void {
@@ -1041,6 +1060,14 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     boardEl.classList.remove('sg-board--morph-in');
     root.dataset.irregularMorphing = 'false';
     renderTraining();
+    const focusValue = morphFocusValue;
+    morphFocusValue = null;
+    if (focusValue !== null) {
+      const replacement = cellButtons.find(
+        (button) => Number(button.dataset.value) === focusValue && !button.disabled,
+      );
+      if (replacement) replacement.focus({ preventScroll: true });
+    }
   }
 
   function startIrregularMorph(next: typeof state): void {
@@ -1060,6 +1087,12 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       next.correctClicks * 131 + next.expected * 17 + Math.floor(env.rng() * 0x7fffffff),
     );
     const layout = generateBoardLayout('irregular', values, seed);
+    const active = document.activeElement;
+    const focused =
+      active instanceof HTMLElement && boardEl.contains(active)
+        ? Number(active.dataset.value)
+        : Number.NaN;
+    morphFocusValue = Number.isFinite(focused) ? focused : null;
     clearCellFeedback();
     morphing = true;
     pendingMorph = { values, layout, stage: 'out' };
@@ -1073,7 +1106,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
 
   function resumeIrregularMorphIfNeeded(): void {
     if (!morphing || pendingMorph === null || morphTimer !== null) return;
-    scheduleMorphStep(pendingMorph.stage === 'out' ? 100 : 140);
+    scheduleMorphStep(morphStepRemainingMs);
   }
 
   function todayKey(): string {
@@ -1542,7 +1575,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     rotationSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
     splitMergeSelect.disabled = locked || motionReduced;
     splitMergeSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
-    irregularMorphSelect.disabled = locked || motionReduced || effectiveMorph === 'off';
+    irregularMorphSelect.disabled = locked || motionReduced;
     irregularMorphSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
     irregularSwapCheckbox.disabled = locked || motionReduced || effectiveMorph === 'off';
     irregularSwapCheckbox.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
@@ -1824,6 +1857,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     if (disposed || next === state) return;
     const previous = state;
     state = next;
+    if (previous.phase === 'running' && state.phase === 'paused') {
+      freezeIrregularMorphTimer();
+    }
     if (state.phase === 'finished' && previous.phase !== 'finished' && state.result !== null) {
       recordFinished(state.result);
       renderAll();
@@ -2401,11 +2437,27 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
 
   function closeSettingsPopup(returnFocus = false): void {
     if (!moreDetailsEl.open && moreContentEl.hidden) return;
+    const focusWasInside = moreContentEl.contains(document.activeElement);
     moreDetailsEl.open = false;
     moreContentEl.hidden = true;
     moreSummaryEl.setAttribute('aria-expanded', 'false');
     root.dataset.settingsOpen = 'false';
-    if (returnFocus) moreSummaryEl.focus();
+    if (returnFocus || focusWasInside) moreSummaryEl.focus();
+  }
+
+  function settingsPopupFocusables(): HTMLElement[] {
+    return Array.from(
+      moreContentEl.querySelectorAll<HTMLElement>(
+        'button, select, input, textarea, a[href], [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter(
+      (element) =>
+        !element.hasAttribute('hidden') &&
+        element.closest('[hidden]') === null &&
+        !(element instanceof HTMLButtonElement && element.disabled) &&
+        !(element instanceof HTMLSelectElement && element.disabled) &&
+        !(element instanceof HTMLInputElement && element.disabled),
+    );
   }
 
   function openSettingsPopup(): void {
@@ -2413,6 +2465,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     moreSummaryEl.setAttribute('aria-expanded', 'true');
     root.dataset.settingsOpen = 'true';
     positionSettingsPopup();
+    if (!moreContentEl.contains(document.activeElement)) {
+      const [first] = settingsPopupFocusables();
+      (first ?? moreContentEl).focus({ preventScroll: true });
+    }
   }
 
   function handleSettingsToggle(): void {
@@ -2429,9 +2485,32 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
 
   function handleSettingsKeyDown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || !moreDetailsEl.open) return;
-    event.preventDefault();
-    closeSettingsPopup(true);
+    if (!moreDetailsEl.open || moreContentEl.hidden) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeSettingsPopup(true);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const focusables = settingsPopupFocusables();
+    const active = document.activeElement;
+    if (focusables.length === 0) {
+      event.preventDefault();
+      moreContentEl.focus({ preventScroll: true });
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (!first || !last) return;
+    if (event.shiftKey) {
+      if (active === first || active === moreContentEl || !moreContentEl.contains(active)) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      }
+    } else if (active === last || active === moreContentEl || !moreContentEl.contains(active)) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
   }
 
   function handleSettingsViewportChange(): void {

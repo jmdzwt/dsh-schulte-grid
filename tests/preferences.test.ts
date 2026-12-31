@@ -108,6 +108,18 @@ describe('gameplay preferences', () => {
       ...DEFAULT_PREFERENCES,
       pattern: 'circle',
       colorInterference: true,
+      rotationSpeed: 'fast',
+      rotationMode: 'same',
+    });
+
+    storage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({ pattern: 'circle', rotationSpeed: 'fast', rotationMode: 'off' }),
+    );
+    expect(loadPreferences(storage)).toMatchObject({
+      pattern: 'circle',
+      rotationMode: 'off',
+      rotationSpeed: 'off',
     });
 
     storage.setItem(PREFERENCES_KEY, JSON.stringify({ showNextHint: 'yes', dimClicked: 1 }));
@@ -253,6 +265,15 @@ describe('gameplay preferences', () => {
         irregularMorphLevel: 'medium',
       }),
     ).toBeNull();
+    expect(
+      matchInterferenceLevel({
+        ...DEFAULT_PREFERENCES,
+        pattern: 'irregular',
+        colorInterference: false,
+        irregularMorphLevel: 'off',
+        irregularMorphSwap: false,
+      }),
+    ).toBe('none');
     expect(
       matchInterferenceLevel({
         ...DEFAULT_PREFERENCES,

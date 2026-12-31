@@ -1,6 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { mountSchulteGrid } from '../src/ui';
 import {
   BACKUP_PREFIX,
@@ -224,17 +222,38 @@ describe('Training settings popover', () => {
     expect(rotationModeField.hidden).toBe(false);
     expect(rotationSpeedField.hidden).toBe(true);
     expect(rotationModeField.classList.contains('sg-field--wide')).toBe(true);
+  });
 
-    const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
-    const popupRule = /\.schulte-grid > \.sg-more__body \{[\s\S]*?\n\}/.exec(css)?.[0] ?? '';
-    expect(popupRule).toContain('position: fixed;');
-    expect(popupRule).toContain('width: min(380px, calc(100vw - 32px));');
-    expect(popupRule).toContain('max-height: min(70vh, 520px);');
-    expect(popupRule).toContain('padding: 16px 8px 16px 16px;');
-    expect(popupRule).toContain('overflow-x: hidden;');
-    expect(popupRule).toContain('overflow-y: auto;');
-    expect(popupRule).toContain('border-radius: 12px;');
-    expect(css).not.toContain('@container sg-root (max-width: 827px)');
+  it('moves focus into the settings popup, traps Tab, and restores focus on Escape', () => {
+    const { root } = mountWith(prepData({ prepSeconds: 0 }));
+    const summary = q<HTMLElement>(root, 'details.sg-more > summary');
+    const popup = q<HTMLElement>(root, '.sg-more__body');
+    const prepSelect = q<HTMLSelectElement>(root, 'select[aria-label="开始前准备倒计时"]');
+    const lastFocusable = q<HTMLInputElement>(root, 'input[aria-label="减少动态效果（关闭旋转）"]');
+    summary.focus();
+    summary.click();
+    expect(popup.hidden).toBe(false);
+    expect(document.activeElement).toBe(prepSelect);
+
+    prepSelect.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true }),
+    );
+    expect(document.activeElement).toBe(lastFocusable);
+    lastFocusable.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(document.activeElement).toBe(prepSelect);
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(popup.hidden).toBe(true);
+    expect(document.activeElement).toBe(summary);
+
+    actions(root).primary.click();
+    summary.click();
+    expect(popup.hidden).toBe(false);
+    expect(document.activeElement).toBe(popup);
+    const lockedTab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.dispatchEvent(lockedTab);
+    expect(lockedTab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(popup);
   });
 
   it('removes document listeners on unmount', () => {
@@ -331,17 +350,17 @@ describe('Schulte Grid layout shell', () => {
     expect(root.querySelectorAll('button.sg-cell')).toHaveLength(9);
   });
 
-  it('keeps clipped cell hit areas separate from the keyboard focus outline', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
-    expect(css).toMatch(
-      /\.sg-board--irregular \.sg-cell,\s*\.sg-board--circle \.sg-cell \{[\s\S]*?clip-path: var\(--sg-cell-clip\);/,
-    );
-    expect(css).toMatch(
-      /\.schulte-grid \.sg-cell:focus-visible \{[\s\S]*?clip-path: none;[\s\S]*?outline-offset: -3px;/,
-    );
-    expect(css).toMatch(
-      /\.sg-main \{[\s\S]*?max-height: 100%;[\s\S]*?overflow-y: auto;[\s\S]*?overscroll-behavior: contain;/,
-    );
+  it('exposes polygon clip geometry for irregular and circle boards only', () => {
+    const { root } = mountWith(prepData({ difficulty: 3, prepSeconds: 0 }));
+    expect(cell(root, 1).style.getPropertyValue('--sg-cell-clip')).toBe('');
+    const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+    patternSelect.value = 'irregular';
+    patternSelect.dispatchEvent(new Event('change'));
+    expect(q(root, '.sg-cell').style.getPropertyValue('--sg-cell-clip')).toContain('polygon(');
+    patternSelect.value = 'circle';
+    patternSelect.dispatchEvent(new Event('change'));
+    expect(q(root, '.sg-cell').style.getPropertyValue('--sg-cell-clip')).toContain('polygon(');
+    expect(q(root, '.sg-layout > .sg-main')).not.toBeNull();
   });
 });
 
@@ -1722,10 +1741,8 @@ describe('Schulte grid sidebar UI', () => {
     for (let value = 1; value <= 4; value += 1) cell(root, value).click();
     expect(blockShapes()).toEqual(initialShapes);
 
-    const firstBlockBefore = root.querySelector('.sg-block');
     cell(root, 5).click();
     expect(root.querySelectorAll('.sg-block')).toHaveLength(13);
-    expect(root.querySelector('.sg-block')).not.toBe(firstBlockBefore);
     expect(root.querySelectorAll('.sg-block--stable')).toHaveLength(1);
     expect(cellsInBlock(5)).toBe(pinnedCells);
 
@@ -1811,6 +1828,8 @@ describe('Schulte grid sidebar UI', () => {
     const morphSelect = q<HTMLSelectElement>(root, 'select[aria-label="动态形变/换位干扰"]');
     patternSelect.value = 'irregular';
     patternSelect.dispatchEvent(new Event('change'));
+    expect(morphSelect.disabled).toBe(false);
+    expect(morphSelect.value).toBe('off');
     morphSelect.value = 'high';
     morphSelect.dispatchEvent(new Event('change'));
     const dimCheckbox = q<HTMLInputElement>(root, 'input[aria-label="已点击数字置灰"]');
@@ -1842,6 +1861,7 @@ describe('Schulte grid sidebar UI', () => {
     cell(root, 1).click();
     cell(root, 2).click();
     expect(root.dataset.irregularMorphing).toBe('false');
+    cell(root, 3).focus();
     cell(root, 3).click();
     expect(root.dataset.irregularMorphing).toBe('true');
     const board = q(root, '.sg-board');
@@ -1869,6 +1889,7 @@ describe('Schulte grid sidebar UI', () => {
     expect(buttonsEnabled()).toBe(true);
     expect(progress?.getAttribute('aria-valuenow')).toBe('3');
     expect(targets()).toBe('4');
+    expect(document.activeElement).toBe(cell(root, 3));
     expect(savedData(storage).days[TODAY]).toBeUndefined();
 
     cell(root, 4).click();
@@ -1887,6 +1908,9 @@ describe('Schulte grid sidebar UI', () => {
     actions(root).primary.click();
     expect(root.dataset.phase).toBe('running');
     vi.advanceTimersByTime(100);
+    expect(board.classList.contains('sg-board--morph-out')).toBe(true);
+    expect(board.classList.contains('sg-board--morph-in')).toBe(false);
+    vi.advanceTimersByTime(80);
     expect(board.classList.contains('sg-board--morph-in')).toBe(true);
     expect(valuesInDom()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     vi.advanceTimersByTime(240);

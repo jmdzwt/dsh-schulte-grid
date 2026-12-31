@@ -226,12 +226,14 @@ export function matchInterferenceLevel(preferences: Preferences): InterferenceLe
     if (preferences.pattern === 'grid') {
       if (preferences.splitMergeLevel === preset.splitMergeLevel) return level;
     } else if (preferences.pattern === 'irregular') {
+      if (preferences.irregularMorphLevel !== preset.irregularMorphLevel) continue;
       if (
-        preferences.irregularMorphLevel === preset.irregularMorphLevel &&
-        preferences.irregularMorphSwap === preset.irregularMorphSwap
+        preset.irregularMorphLevel !== 'off' &&
+        preferences.irregularMorphSwap !== preset.irregularMorphSwap
       ) {
-        return level;
+        continue;
       }
+      return level;
     } else if (
       preferences.rotationMode === preset.rotationMode &&
       preferences.rotationSpeed === preset.rotationSpeed
@@ -253,26 +255,33 @@ export function loadPreferences(storage: StorageLike): Preferences {
     if (raw === null) return { ...DEFAULT_PREFERENCES };
     const parsed: unknown = JSON.parse(raw);
     if (!isPreferencesRecord(parsed)) return { ...DEFAULT_PREFERENCES };
+    const loadedPattern: BoardPattern =
+      typeof parsed.pattern === 'string' &&
+      (BOARD_PATTERNS as readonly string[]).includes(parsed.pattern)
+        ? (parsed.pattern as BoardPattern)
+        : DEFAULT_PREFERENCES.pattern;
+    const loadedRotationSpeed: RotationSpeed =
+      typeof parsed.rotationSpeed === 'string' &&
+      (ROTATION_SPEEDS as readonly string[]).includes(parsed.rotationSpeed)
+        ? (parsed.rotationSpeed as RotationSpeed)
+        : DEFAULT_PREFERENCES.rotationSpeed;
+    const loadedRotationMode: RotationMode =
+      parsed.rotationMode === undefined &&
+      loadedPattern === 'circle' &&
+      loadedRotationSpeed !== 'off'
+        ? 'same'
+        : typeof parsed.rotationMode === 'string' &&
+            (ROTATION_MODES as readonly string[]).includes(parsed.rotationMode)
+          ? (parsed.rotationMode as RotationMode)
+          : DEFAULT_PREFERENCES.rotationMode;
     const loaded: Preferences = {
-      pattern:
-        typeof parsed.pattern === 'string' &&
-        (BOARD_PATTERNS as readonly string[]).includes(parsed.pattern)
-          ? (parsed.pattern as BoardPattern)
-          : DEFAULT_PREFERENCES.pattern,
+      pattern: loadedPattern,
       colorInterference:
         typeof parsed.colorInterference === 'boolean'
           ? parsed.colorInterference
           : DEFAULT_PREFERENCES.colorInterference,
-      rotationSpeed:
-        typeof parsed.rotationSpeed === 'string' &&
-        (ROTATION_SPEEDS as readonly string[]).includes(parsed.rotationSpeed)
-          ? (parsed.rotationSpeed as RotationSpeed)
-          : DEFAULT_PREFERENCES.rotationSpeed,
-      rotationMode:
-        typeof parsed.rotationMode === 'string' &&
-        (ROTATION_MODES as readonly string[]).includes(parsed.rotationMode)
-          ? (parsed.rotationMode as RotationMode)
-          : DEFAULT_PREFERENCES.rotationMode,
+      rotationSpeed: loadedRotationSpeed,
+      rotationMode: loadedRotationMode,
       splitMergeLevel:
         typeof parsed.splitMergeLevel === 'string' &&
         (SPLIT_MERGE_LEVELS as readonly string[]).includes(parsed.splitMergeLevel)
