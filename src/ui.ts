@@ -735,6 +735,13 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let revokeTimer: number | null = null;
   let pendingExportUrl: string | null = null;
   let lastResultIsNewBest = false;
+  let pendingDashboardToggle: {
+    details: HTMLDetailsElement;
+    summary: HTMLElement;
+    scrollTop: number;
+  } | null = null;
+  let programmaticAllBestScroll = false;
+  let dashboardScrollFrame: number | null = null;
   let cellButtons: HTMLButtonElement[] = [];
   let ringEls: HTMLDivElement[] = [];
   let gridBlockLayer: HTMLDivElement | null = null;
@@ -1819,7 +1826,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     allBestBtn.type = 'button';
     allBestBtn.setAttribute('aria-controls', 'sg-all-best');
     allBestBtn.addEventListener('click', () => {
+      const wasOpen = allBestDetails.open;
       allBestDetails.open = true;
+      if (!wasOpen) programmaticAllBestScroll = true;
       if (typeof allBestSummary.scrollIntoView === 'function') {
         allBestSummary.scrollIntoView({ block: 'start' });
       }
@@ -2383,11 +2392,67 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   exportBtn.addEventListener('click', handleExportClick);
   clearBtn.addEventListener('click', handleClearClick);
   dashboardEl.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const summary = target.closest('summary');
+      const details = summary?.parentElement;
+      if (!(summary instanceof HTMLElement) || !(details instanceof HTMLDetailsElement)) return;
+      if (!dashboardEl.contains(details)) return;
+      pendingDashboardToggle = { details, summary, scrollTop: dashboardEl.scrollTop };
+    },
+    true,
+  );
+  dashboardEl.addEventListener(
     'toggle',
     (event) => {
       const target = event.target;
-      if (target instanceof HTMLDetailsElement && target.open && target !== allBestDetails) {
-        dashboardEl.scrollTop = 0;
+      if (!(target instanceof HTMLDetailsElement) || !dashboardEl.contains(target)) return;
+      if (target === allBestDetails && programmaticAllBestScroll) {
+        programmaticAllBestScroll = false;
+        return;
+      }
+      const snapshot = pendingDashboardToggle?.details === target ? pendingDashboardToggle : null;
+      pendingDashboardToggle = null;
+      const savedScrollTop = snapshot ? snapshot.scrollTop : dashboardEl.scrollTop;
+      const summary =
+        snapshot?.summary ??
+        Array.from(target.children).find(
+          (child): child is HTMLElement =>
+            child instanceof HTMLElement && child.tagName === 'SUMMARY',
+        ) ??
+        null;
+      const restoreScroll = (): void => {
+        if (disposed) return;
+        const hasLayout = dashboardEl.clientHeight > 0;
+        const maxScroll = hasLayout
+          ? Math.max(0, dashboardEl.scrollHeight - dashboardEl.clientHeight)
+          : Number.POSITIVE_INFINITY;
+        let next = Math.min(Math.max(0, savedScrollTop), maxScroll);
+        if (hasLayout && summary) {
+          const dashboardRect = dashboardEl.getBoundingClientRect();
+          const summaryRect = summary.getBoundingClientRect();
+          if (summaryRect.height > 0) {
+            const top = summaryRect.top - dashboardRect.top;
+            const bottom = summaryRect.bottom - dashboardRect.top;
+            if (top < 0) next += top;
+            else if (bottom > dashboardEl.clientHeight) next += bottom - dashboardEl.clientHeight;
+            next = Math.min(Math.max(0, next), maxScroll);
+          }
+        }
+        dashboardEl.scrollTop = next;
+      };
+      restoreScroll();
+      if (dashboardScrollFrame !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(dashboardScrollFrame);
+      }
+      dashboardScrollFrame = null;
+      if (typeof window.requestAnimationFrame === 'function') {
+        dashboardScrollFrame = window.requestAnimationFrame(() => {
+          dashboardScrollFrame = null;
+          restoreScroll();
+        });
       }
     },
     true,
@@ -2563,6 +2628,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       window.cancelAnimationFrame(frameHandle);
     }
     frameHandle = null;
+    if (dashboardScrollFrame !== null && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(dashboardScrollFrame);
+    }
+    dashboardScrollFrame = null;
     cancelIrregularMorph();
     for (const timer of wrongTimers.values()) window.clearTimeout(timer);
     wrongTimers.clear();

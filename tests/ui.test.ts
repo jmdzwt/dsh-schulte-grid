@@ -1685,18 +1685,73 @@ describe('Schulte grid sidebar UI', () => {
     expect(savedData(storage).days[TODAY]).toBeUndefined();
   });
 
-  it('scrolls the dashboard back to the top when a dashboard section expands', () => {
+  it('preserves dashboard scroll position when drawers expand or collapse near the bottom', () => {
     const storage = prepData({ difficulty: 3, prepSeconds: 0 });
     const { root } = mountWith(storage);
     const dashboard = q(root, '.sg-dashboard');
-    const calendar = Array.from(
-      root.querySelectorAll<HTMLDetailsElement>('.sg-dashboard details'),
-    ).find((details) => details.querySelector('summary')?.textContent === '月历热力图与打卡');
-    if (!calendar) throw new Error('Missing calendar details');
-    dashboard.scrollTop = 240;
+    const detailsByLabel = (label: string): HTMLDetailsElement => {
+      const details = Array.from(
+        root.querySelectorAll<HTMLDetailsElement>('.sg-dashboard details'),
+      ).find((item) => item.querySelector('summary')?.textContent === label);
+      if (!details) throw new Error(`Missing details: ${label}`);
+      return details;
+    };
+    const calendar = detailsByLabel('月历热力图与打卡');
+    const settings = detailsByLabel('设置与数据');
+    const allBest = detailsByLabel('全部最佳记录（21 项）');
+    const setMetrics = (scrollHeight: number, clientHeight: number): void => {
+      Object.defineProperty(dashboard, 'scrollHeight', { configurable: true, value: scrollHeight });
+      Object.defineProperty(dashboard, 'clientHeight', { configurable: true, value: clientHeight });
+    };
+    const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+      ({
+        x: left,
+        y: top,
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+        width,
+        height,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    setMetrics(1400, 400);
+    dashboard.getBoundingClientRect = () => rect(0, 0, 360, 400);
+
+    // Expanding while scrolled to the bottom keeps scrollTop instead of jumping to zero.
+    dashboard.scrollTop = 1000;
+    calendar.querySelector('summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     calendar.open = true;
     calendar.dispatchEvent(new Event('toggle'));
-    expect(dashboard.scrollTop).toBe(0);
+    expect(dashboard.scrollTop).toBe(1000);
+
+    // Collapsing at the bottom clamps only to the new bottom, still never to the top.
+    setMetrics(1000, 400);
+    settings.scrollTop = 0;
+    dashboard.scrollTop = 600;
+    settings.querySelector('summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    settings.open = false;
+    setMetrics(800, 400);
+    settings.dispatchEvent(new Event('toggle'));
+    expect(dashboard.scrollTop).toBe(400);
+
+    // A summary that would be scrolled above the viewport gets minimal scroll adjustment.
+    setMetrics(1200, 400);
+    dashboard.scrollTop = 300;
+    const summary = calendar.querySelector('summary')!;
+    summary.getBoundingClientRect = () => rect(0, -40, 320, 30);
+    summary.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    calendar.open = false;
+    calendar.dispatchEvent(new Event('toggle'));
+    expect(dashboard.scrollTop).toBe(260);
+
+    // The all-best drawer also stays put when opened from its own summary.
+    summary.getBoundingClientRect = () => rect(0, 80, 320, 30);
+    dashboard.scrollTop = 240;
+    allBest.querySelector('summary')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    allBest.open = true;
+    allBest.dispatchEvent(new Event('toggle'));
+    expect(dashboard.scrollTop).toBe(240);
   });
 
   it('reorganises grid blocks on the selected click cadence while pinning the clicked block', () => {
