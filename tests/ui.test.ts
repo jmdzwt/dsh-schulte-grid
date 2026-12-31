@@ -2,7 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { mountSchulteGrid } from '../src/ui';
-import { BACKUP_PREFIX, DATA_KEY, createDefaultData, toDateKey } from '../src/storage';
+import {
+  BACKUP_PREFIX,
+  DATA_KEY,
+  chronoKey,
+  createDefaultData,
+  timedKey,
+  toDateKey,
+} from '../src/storage';
 import type { Settings, StorageLike, StoredData } from '../src/storage';
 import type { EngineEnv } from '../src/engine';
 import { PREFERENCES_KEY } from '../src/preferences';
@@ -550,16 +557,17 @@ describe('Schulte grid sidebar UI', () => {
     q<HTMLButtonElement>(root, '.sg-cal__day[data-date="2026-12-27"]').click();
     expect(q(root, '.sg-day__title').textContent).toBe('2026-12-27');
     expect(q(root, '.sg-day__summary').textContent).toBe('完成 2 组');
-    expect(root.querySelector('.sg-day button')).toBeNull();
+    expect(root.querySelector('.sg-day__makeup')).toBeNull();
 
     const checkbox = q<HTMLInputElement>(root, 'input[aria-label="允许手动补卡"]');
     checkbox.checked = true;
     checkbox.dispatchEvent(new Event('change', { bubbles: true }));
     expect(savedData(storage).settings.manualMakeupEnabled).toBe(true);
-    const makeupButton = q<HTMLButtonElement>(root, '.sg-day button');
+    const makeupButton = q<HTMLButtonElement>(root, '.sg-day__makeup');
     expect(makeupButton.textContent).toBe('+1 组（补卡）');
     makeupButton.click();
-    expect(q(root, '.sg-day__summary').textContent).toBe('完成 3 组（含补卡 1 组）');
+    expect(q(root, '.sg-day__summary').textContent).toBe('完成 3 组');
+    expect(q(root, '.sg-day__manual').textContent).toBe('含补卡 1 组');
     expect(tileValue(root, '总训练组数')).toBe('12 组');
     expect(savedData(storage).days['2026-12-27']).toMatchObject({
       groups: 3,
@@ -568,14 +576,82 @@ describe('Schulte grid sidebar UI', () => {
 
     q<HTMLButtonElement>(root, '.sg-cal__day[data-date="' + TODAY + '"]').click();
     expect(q(root, '.sg-day__title').textContent).toBe(`${TODAY}（今天）`);
-    expect(root.querySelector('.sg-day button')).toBeNull();
+    expect(root.querySelector('.sg-day__makeup')).toBeNull();
 
     q<HTMLButtonElement>(root, '.sg-cal__day[data-date="2026-12-27"]').click();
-    expect(root.querySelector('.sg-day button')).not.toBeNull();
+    expect(root.querySelector('.sg-day__makeup')).not.toBeNull();
     checkbox.checked = false;
     checkbox.dispatchEvent(new Event('change', { bubbles: true }));
     expect(savedData(storage).settings.manualMakeupEnabled).toBe(false);
-    expect(root.querySelector('.sg-day button')).toBeNull();
+    expect(root.querySelector('.sg-day__makeup')).toBeNull();
+  });
+
+  it('shows only recorded modes for the selected day and links to all best records', () => {
+    const data = createDefaultData({ prepSeconds: 0 });
+    data.days[TODAY] = {
+      groups: 4,
+      manualGroups: 0,
+      best: {
+        [chronoKey(3)]: { mode: 'chrono', timeMs: 4670, achievedAt: BASE_TIME },
+        [chronoKey(5)]: { mode: 'chrono', timeMs: 39840, achievedAt: BASE_TIME },
+        [timedKey(5, 30)]: {
+          mode: 'timed',
+          rounds: 2,
+          accuracy: 1,
+          averageRoundTimeMs: 5510,
+          achievedAt: BASE_TIME,
+        },
+      },
+    };
+    data.days['2026-12-27'] = { groups: 2, manualGroups: 0, best: {} };
+    const ui = mountWith(new MemoryStorage({ [DATA_KEY]: JSON.stringify(data) }));
+    const { root } = ui;
+    const day = q(root, '.sg-day');
+
+    expect(q(root, '.sg-day__title').textContent).toBe(`${TODAY}（今天）`);
+    expect(q(root, '.sg-day__summary').textContent).toBe('完成 4 组');
+    expect(q(root, '.sg-day__summary').getAttribute('aria-label')).toContain('当日总训练组数');
+    expect(q(root, '.sg-day__heading').textContent).toBe('当日最佳');
+
+    const groups = Array.from(root.querySelectorAll('.sg-day__group'));
+    expect(groups).toHaveLength(2);
+    const firstGroup = groups[0];
+    const secondGroup = groups[1];
+    if (!firstGroup || !secondGroup) throw new Error('Expected two recorded difficulty groups');
+    expect(firstGroup.querySelector('.sg-day__difficulty')?.textContent).toBe('3×3');
+    expect(
+      Array.from(firstGroup.querySelectorAll('.sg-day__record')).map((item) => item.textContent),
+    ).toEqual(['正计时 4.67 秒']);
+    expect(secondGroup.querySelector('.sg-day__difficulty')?.textContent).toBe('5×5');
+    const records = Array.from(secondGroup.querySelectorAll('.sg-day__record')).map(
+      (item) => item.textContent ?? '',
+    );
+    expect(records).toHaveLength(2);
+    expect(records[0]).toContain('正计时 39.84 秒');
+    expect(records[1]).toContain('倒计时 30 秒：2 轮 · 正确率 100% · 平均 5.51 秒');
+    expect(day.textContent).not.toContain('7×7');
+    expect(day.textContent).not.toContain('—');
+    expect(day.textContent).not.toContain('90 秒');
+
+    q<HTMLButtonElement>(root, '.sg-cal__day[data-date="2026-12-27"]').click();
+    expect(q(root, '.sg-day__summary').textContent).toBe('完成 2 组');
+    expect(root.querySelectorAll('.sg-day__group')).toHaveLength(0);
+    expect(q(root, '.sg-day__empty').textContent).toBe('当日暂无训练记录');
+
+    q<HTMLButtonElement>(root, '.sg-cal__day[data-date="' + TODAY + '"]').click();
+    const allBestDetails = q<HTMLDetailsElement>(root, '#sg-all-best');
+    const allBestSummary = q<HTMLElement>(allBestDetails, 'summary');
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(allBestSummary, 'scrollIntoView', {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    expect(allBestDetails.open).toBe(false);
+    q<HTMLButtonElement>(root, '.sg-day__all-best').click();
+    expect(allBestDetails.open).toBe(true);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' });
+    expect(allBestSummary.textContent).toBe('全部最佳记录（21 项）');
+    expect(allBestDetails.querySelectorAll('tbody tr')).toHaveLength(21);
   });
 
   it('navigates calendar months and returns to the current month', () => {

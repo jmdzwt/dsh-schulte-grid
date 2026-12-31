@@ -16,7 +16,7 @@ DeepSeek Harness（DSH）的舒尔特方格专注力训练插件。它提供两�
 - **自动暂停**：页面隐藏或切到后台时，准备或运行中的训练自动冻结；回到页面后由你手动继续。
 - **打卡统计**：每日目标 1 / 3 / 5 组（默认 3 组）；今日进度、当前连续、最长连续、单日最多、总训练天数、总训练组数。
 - **最佳记录与最近成绩**：共 21 个桶（3 难度正计时 + 3 难度 × 6 倒计时时长）。正计时取最快用时；倒计时按完成轮数 → 正确率 → 平均每轮用时排序。每桶保留最近 10 条。
-- **月历热力图**：按 0 / 1 / 2 / ≥3 组着色，可切换月份、点击日期查看当天组数与各分桶最佳；可在设置中开启「允许手动补卡」，仅限过去日期 +1 组。
+- **月历热力图**：按 0 / 1 / 2 / ≥3 组着色，可切换月份；点击日期查看紧凑的当日摘要（只列有记录的模式，无记录时显示空态），底部可一键展开并定位完整的最佳记录；可在设置中开启「允许手动补卡」，仅限过去日期 +1 组。
 - **数据管理**：导出含导出时间、应用版本与 schema 版本的 JSON；清空需二次确认；损坏或未知 schema 数据会先备份再以默认数据启动。
 - **可访问性与细节**：键盘可操作、aria-live 状态播报、错误点击红色闪烁且尊重 `prefers-reduced-motion`、固定深色高对比主题；不规则 / 圆盘使用独立裁剪命中层，按钮本体不裁切，盘面重建时保留同值按钮的键盘焦点。
 
@@ -53,10 +53,10 @@ dsh plugin --profile desktop add dsh-schulte-grid
 pnpm install
 pnpm build
 pnpm pack
-dsh plugin --profile desktop add ./dsh-schulte-grid-0.3.0.tgz
+dsh plugin --profile desktop add ./dsh-schulte-grid-0.3.1.tgz
 ```
 
-> `desktop` 是 profile 名占位，请替换为你自己的 profile（如 `web`）。部分桌面壳版本不提供可用的 `dsh` CLI；此时请用方式一在插件管理中安装。当前 0.3.0 尚未发布到 npm，请使用 GitHub Release 的 `.tgz` 或本地目录。
+> `desktop` 是 profile 名占位，请替换为你自己的 profile（如 `web`）。部分桌面壳版本不提供可用的 `dsh` CLI；此时请用方式一在插件管理中安装。当前 0.3.1 尚未发布到 npm，请使用 GitHub Release 的 `.tgz` 或本地目录。
 
 ### 安装后
 
@@ -115,7 +115,7 @@ pnpm build
 
 说明：
 
-- `pnpm build` 同时生成 `lib/index.js`（宿主侧）与 `client/client.js`（客户端单文件 bundle，当前约 176 KB / 175,869 字节）。
+- `pnpm build` 同时生成 `lib/index.js`（宿主侧）与 `client/client.js`（客户端单文件 bundle，当前约 176 KB / 180,143 字节）。
 - 覆盖率门槛：`engine.ts` + `storage.ts` 的行 / 分支 / 函数 / 语句均 ≥ 80%（当前约 94% 语句、93% 分支）。
 - 本地运行客户端测试使用 jsdom；请确保 Node >= 20 位于 PATH 最前（可以使用 nvm、fnm 或 DSH 自带的 Node 运行时），低版本 Node 会导致 Vitest 启动失败。
 - CI 见 [.github/workflows/ci.yml](./.github/workflows/ci.yml)：Node 24 + pnpm 11.28.5，执行类型检查、lint、格式检查、构建与覆盖率测试。

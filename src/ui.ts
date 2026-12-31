@@ -573,6 +573,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   currentBestEl.append(currentBestLabelEl, currentBestConfigEl, currentBestValueEl);
   bestPanel.append(currentBestEl);
   const allBestDetails = createEl('details');
+  allBestDetails.id = 'sg-all-best';
   const allBestSummary = createEl('summary', undefined, '全部最佳记录（21 项）');
   allBestDetails.append(allBestSummary);
   const allBestWrap = createEl('div', 'sg-table-wrap');
@@ -1538,33 +1539,67 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const groups = day?.groups ?? 0;
     const manualGroups = day?.manualGroups ?? 0;
     const today = todayKey();
-    dayDetailEl.append(
+    const head = createEl('div', 'sg-day__head');
+    const summaryBadge = createEl('span', 'sg-day__summary', `完成 ${groups} 组`);
+    summaryBadge.setAttribute('aria-label', `当日总训练组数：完成 ${groups} 组`);
+    head.append(
       createEl('p', 'sg-day__title', `${date}${date === today ? '（今天）' : ''}`),
-      createEl(
-        'p',
-        'sg-day__summary',
-        `完成 ${groups} 组${manualGroups > 0 ? `（含补卡 ${manualGroups} 组）` : ''}`,
-      ),
+      summaryBadge,
     );
-    const list = createEl('ul', 'sg-day__bests');
-    for (const difficulty of DIFFICULTIES) {
-      const chrono = day?.best[chronoKey(difficulty)];
-      const chronoText = chrono && chrono.mode === 'chrono' ? formatMs(chrono.timeMs) : '—';
-      const timedParts = TIMED_DURATIONS.map((duration) => {
-        const record = day?.best[timedKey(difficulty, duration)];
-        const text = record && record.mode === 'timed' ? `${record.rounds} 轮` : '—';
-        return `${duration} 秒 ${text}`;
-      });
-      const li = createEl('li');
-      li.append(
-        createEl('strong', undefined, `${difficulty}×${difficulty}`),
-        document.createTextNode(`正计时 ${chronoText} ｜ 倒计时 ${timedParts.join(' / ')}`),
-      );
-      list.append(li);
+    dayDetailEl.append(head);
+    if (manualGroups > 0) {
+      dayDetailEl.append(createEl('p', 'sg-day__manual', `含补卡 ${manualGroups} 组`));
     }
-    dayDetailEl.append(list);
+    dayDetailEl.append(createEl('h4', 'sg-day__heading', '当日最佳'));
+
+    const groupsList = createEl('ul', 'sg-day__groups');
+    for (const difficulty of DIFFICULTIES) {
+      const records = createEl('div', 'sg-day__records');
+      const chrono = day?.best[chronoKey(difficulty)];
+      if (chrono?.mode === 'chrono') {
+        const record = createEl('p', 'sg-day__record');
+        const value = createEl('span', 'sg-day__record-value');
+        value.append(createEl('span', 'sg-day__metric', formatMs(chrono.timeMs)));
+        record.append(
+          createEl('span', 'sg-day__record-mode', '正计时'),
+          document.createTextNode(' '),
+          value,
+        );
+        records.append(record);
+      }
+      for (const duration of TIMED_DURATIONS) {
+        const stored = day?.best[timedKey(difficulty, duration)];
+        if (stored?.mode !== 'timed') continue;
+        const metrics = [`${stored.rounds} 轮`];
+        if (stored.accuracy !== null) metrics.push(`正确率 ${formatPercent(stored.accuracy)}`);
+        if (stored.averageRoundTimeMs !== null) {
+          metrics.push(`平均 ${formatRoundAverage(stored.averageRoundTimeMs)}`);
+        }
+        const record = createEl('p', 'sg-day__record');
+        const value = createEl('span', 'sg-day__record-value');
+        value.append(document.createTextNode('：'));
+        for (const [index, metric] of metrics.entries()) {
+          if (index > 0) value.append(document.createTextNode(' · '));
+          value.append(createEl('span', 'sg-day__metric', metric));
+        }
+        record.append(createEl('span', 'sg-day__record-mode', `倒计时 ${duration} 秒`), value);
+        records.append(record);
+      }
+      if (records.childElementCount === 0) continue;
+      const li = createEl('li', 'sg-day__group');
+      li.append(createEl('span', 'sg-day__difficulty', `${difficulty}×${difficulty}`), records);
+      groupsList.append(li);
+    }
+
+    if (groupsList.childElementCount === 0) {
+      dayDetailEl.append(createEl('p', 'sg-day__empty sg-empty', '当日暂无训练记录'));
+    } else {
+      dayDetailEl.append(groupsList);
+    }
+
+    const actions = createEl('div', 'sg-day__actions');
     if (data.settings.manualMakeupEnabled && isValidDateKey(date) && date < today) {
-      const makeupBtn = createEl('button', 'sg-btn sg-btn--small', '+1 组（补卡）');
+      const makeupBtn = createEl('button', 'sg-btn sg-btn--small sg-day__makeup', '+1 组（补卡）');
       makeupBtn.type = 'button';
       makeupBtn.setAttribute('aria-label', `为 ${date} 补记一组训练`);
       makeupBtn.addEventListener('click', () => {
@@ -1575,8 +1610,19 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
           renderAll();
         }
       });
-      dayDetailEl.append(makeupBtn);
+      actions.append(makeupBtn);
     }
+    const allBestBtn = createEl('button', 'sg-day__all-best', '查看全部配置最佳');
+    allBestBtn.type = 'button';
+    allBestBtn.setAttribute('aria-controls', 'sg-all-best');
+    allBestBtn.addEventListener('click', () => {
+      allBestDetails.open = true;
+      if (typeof allBestSummary.scrollIntoView === 'function') {
+        allBestSummary.scrollIntoView({ block: 'start' });
+      }
+    });
+    actions.append(allBestBtn);
+    dayDetailEl.append(actions);
   }
 
   function renderStatistics(): void {
@@ -2092,7 +2138,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     'toggle',
     (event) => {
       const target = event.target;
-      if (target instanceof HTMLDetailsElement && target.open) {
+      if (target instanceof HTMLDetailsElement && target.open && target !== allBestDetails) {
         dashboardEl.scrollTop = 0;
       }
     },
