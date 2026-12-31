@@ -306,8 +306,15 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
 
   // More settings stay collapsed, and are locked while a session is active.
   const moreDetailsEl = createEl('details', 'sg-more');
-  moreDetailsEl.append(createEl('summary', undefined, '训练设置'));
+  const moreSummaryEl = createEl('summary', undefined, '训练设置');
+  moreSummaryEl.setAttribute('aria-controls', 'sg-training-settings');
+  moreSummaryEl.setAttribute('aria-expanded', 'false');
+  moreDetailsEl.append(moreSummaryEl);
   const moreContentEl = createEl('div', 'sg-more__body');
+  moreContentEl.id = 'sg-training-settings';
+  moreContentEl.hidden = true;
+  moreContentEl.setAttribute('role', 'dialog');
+  moreContentEl.setAttribute('aria-label', '训练设置');
 
   const durationField = field('时长');
   const durationSelect = createEl('select', 'sg-select');
@@ -370,7 +377,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   interferenceCustomEl.hidden = true;
   interferenceGroupEl.append(interferenceCustomEl);
 
-  const colorLabel = createEl('label', 'sg-check');
+  const colorLabel = createEl('label', 'sg-check sg-check--wide');
   const colorCheckbox = createEl('input');
   colorCheckbox.type = 'checkbox';
   colorCheckbox.setAttribute('aria-label', '颜色干扰');
@@ -416,6 +423,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   rotationField.wrapper.append(rotationSelect);
 
   const splitMergeField = field('分裂合并干扰');
+  splitMergeField.wrapper.classList.add('sg-field--wide');
   const splitMergeSelect = createEl('select', 'sg-select');
   splitMergeSelect.setAttribute('aria-label', '分裂合并干扰');
   const splitMergeOptions: Array<[SplitMergeLevel, string]> = [
@@ -431,7 +439,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
   splitMergeField.wrapper.append(splitMergeSelect);
 
-  const reduceLabel = createEl('label', 'sg-check');
+  const reduceLabel = createEl('label', 'sg-check sg-check--wide');
   const reduceMotionCheckbox = createEl('input');
   reduceMotionCheckbox.type = 'checkbox';
   reduceMotionCheckbox.setAttribute('aria-label', '减少动态效果（关闭旋转）');
@@ -441,21 +449,36 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     'sg-note',
     '训练中会锁定玩法设置。基础网格使用分裂合并干扰，不规则盘与圆盘使用旋转干扰；切换盘面会自动纠正不适用设置。开启“减少动态效果”后会停用旋转、分裂合并和抖动，取消后恢复原设置。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
   );
+  const moreLockNoticeEl = createEl(
+    'p',
+    'sg-more__lock',
+    '训练进行中：设置已锁定。暂停或结束本局后即可修改。',
+  );
+  moreLockNoticeEl.hidden = true;
+  moreLockNoticeEl.setAttribute('role', 'status');
+  const settingsGroup = (title: string, children: HTMLElement[]): HTMLElement => {
+    const groupEl = createEl('section', 'sg-settings-group');
+    groupEl.append(createEl('h3', 'sg-settings-group__title', title));
+    const gridEl = createEl('div', 'sg-settings-grid');
+    gridEl.append(...children);
+    groupEl.append(gridEl);
+    return groupEl;
+  };
   moreContentEl.append(
-    durationField.wrapper,
-    prepField.wrapper,
-    patternField.wrapper,
-    interferenceGroupEl,
-    colorLabel,
-    nextHintLabel,
-    dimClickedLabel,
-    rotationModeField.wrapper,
-    rotationField.wrapper,
-    splitMergeField.wrapper,
-    reduceLabel,
+    moreLockNoticeEl,
+    settingsGroup('基础', [durationField.wrapper, prepField.wrapper, patternField.wrapper]),
+    settingsGroup('干扰', [
+      interferenceGroupEl,
+      colorLabel,
+      splitMergeField.wrapper,
+      rotationModeField.wrapper,
+      rotationField.wrapper,
+    ]),
+    settingsGroup('辅助', [nextHintLabel, dimClickedLabel]),
+    settingsGroup('无障碍', [reduceLabel]),
     preferenceNoteEl,
   );
-  moreDetailsEl.append(moreContentEl);
+  root.append(moreContentEl);
 
   const trainEl = createEl('section', 'sg-train');
   trainEl.setAttribute('aria-label', '训练区');
@@ -1339,6 +1362,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     durationSelect.value = String(config.timedDuration);
     prepSelect.value = String(config.prepSeconds);
     durationField.wrapper.hidden = config.mode !== 'timed';
+    patternField.wrapper.classList.toggle('sg-field--wide', config.mode === 'timed');
     patternSelect.value = preferences.pattern;
     colorCheckbox.checked = preferences.colorInterference;
     nextHintCheckbox.checked = preferences.showNextHint;
@@ -1368,6 +1392,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     splitMergeSelect.value = effectiveSplit;
     rotationModeField.wrapper.hidden = preferences.pattern === 'grid';
     rotationField.wrapper.hidden = preferences.pattern === 'grid' || effectiveMode === 'off';
+    rotationModeField.wrapper.classList.toggle('sg-field--wide', rotationField.wrapper.hidden);
     splitMergeField.wrapper.hidden = preferences.pattern !== 'grid';
     modeSelect.disabled = locked;
     difficultySelect.disabled = locked;
@@ -1404,6 +1429,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.dimClicked = String(preferences.dimClicked);
     root.dataset.rotationMode = effectiveMode;
     root.dataset.splitMergeLevel = preferences.pattern === 'grid' ? effectiveSplit : '';
+    root.dataset.settingsLocked = String(locked);
+    moreLockNoticeEl.hidden = !locked;
     if (!rotationMotionEnabled()) resetBoardRotation();
     goalSelect.value = String(data.settings.dailyGoal);
     makeupCheckbox.checked = data.settings.manualMakeupEnabled;
@@ -2168,6 +2195,84 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     renderCalendar();
     renderDayDetail();
   });
+
+  function positionSettingsPopup(): void {
+    if (moreContentEl.hidden) return;
+    const triggerRect = moreSummaryEl.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+    const width = Math.max(0, Math.min(380, viewportWidth - 32));
+    const viewportLeft = Math.max(16, Math.min(triggerRect.left, viewportWidth - width - 16));
+    const viewportTop = Math.max(8, Math.min(triggerRect.bottom + 8, viewportHeight - 8));
+    const availableHeight = Math.max(0, viewportHeight - viewportTop - 8);
+    const maxHeight = Math.max(0, Math.min(viewportHeight * 0.7, 520, availableHeight));
+    // Fixed descendants are positioned against the viewport (verified in the
+    // real DSH host), so use viewport coordinates directly.
+    moreContentEl.style.left = `${viewportLeft}px`;
+    moreContentEl.style.top = `${viewportTop}px`;
+    // Keep the popup inside short viewports while preserving the CSS cap.
+    moreContentEl.style.maxHeight = `${maxHeight}px`;
+  }
+
+  function closeSettingsPopup(returnFocus = false): void {
+    if (!moreDetailsEl.open && moreContentEl.hidden) return;
+    moreDetailsEl.open = false;
+    moreContentEl.hidden = true;
+    moreSummaryEl.setAttribute('aria-expanded', 'false');
+    root.dataset.settingsOpen = 'false';
+    if (returnFocus) moreSummaryEl.focus();
+  }
+
+  function openSettingsPopup(): void {
+    moreContentEl.hidden = false;
+    moreSummaryEl.setAttribute('aria-expanded', 'true');
+    root.dataset.settingsOpen = 'true';
+    positionSettingsPopup();
+  }
+
+  function handleSettingsToggle(): void {
+    if (moreDetailsEl.open) openSettingsPopup();
+    else closeSettingsPopup();
+  }
+
+  function handleSettingsDocumentClick(event: MouseEvent): void {
+    if (!moreDetailsEl.open) return;
+    const target = event.target;
+    if (!(target instanceof Node)) return;
+    if (moreDetailsEl.contains(target) || moreContentEl.contains(target)) return;
+    closeSettingsPopup();
+  }
+
+  function handleSettingsKeyDown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || !moreDetailsEl.open) return;
+    event.preventDefault();
+    closeSettingsPopup(true);
+  }
+
+  function handleSettingsViewportChange(): void {
+    if (moreDetailsEl.open) closeSettingsPopup();
+  }
+
+  function handleSettingsDocumentScroll(event: Event): void {
+    if (!moreDetailsEl.open) return;
+    const target = event.target;
+    if (target instanceof Node && moreContentEl.contains(target)) return;
+    closeSettingsPopup();
+  }
+
+  moreSummaryEl.addEventListener('click', (event) => {
+    event.preventDefault();
+    if (moreDetailsEl.open) closeSettingsPopup();
+    else {
+      moreDetailsEl.open = true;
+      openSettingsPopup();
+    }
+  });
+  moreDetailsEl.addEventListener('toggle', handleSettingsToggle);
+  document.addEventListener('click', handleSettingsDocumentClick, true);
+  document.addEventListener('keydown', handleSettingsKeyDown);
+  document.addEventListener('scroll', handleSettingsDocumentScroll, true);
+  window.addEventListener('resize', handleSettingsViewportChange);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 
   // Initial paint and timer --------------------------------------------------
@@ -2198,6 +2303,11 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     wrongTimers.clear();
     for (const timer of hitTimers.values()) window.clearTimeout(timer);
     hitTimers.clear();
+    document.removeEventListener('click', handleSettingsDocumentClick, true);
+    document.removeEventListener('keydown', handleSettingsKeyDown);
+    document.removeEventListener('scroll', handleSettingsDocumentScroll, true);
+    window.removeEventListener('resize', handleSettingsViewportChange);
+    moreDetailsEl.removeEventListener('toggle', handleSettingsToggle);
     document.removeEventListener('visibilitychange', handleVisibilityChange);
     boardEl.removeEventListener('click', handleBoardClick);
     root.remove();

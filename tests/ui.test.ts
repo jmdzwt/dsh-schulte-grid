@@ -70,6 +70,189 @@ beforeEach(() => {
   vi.setSystemTime(BASE_TIME);
 });
 
+describe('Training settings popover', () => {
+  const rect = (left: number, top: number, width: number, height: number): DOMRect =>
+    ({
+      x: left,
+      y: top,
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON: () => ({}),
+    }) as DOMRect;
+
+  it('positions below the trigger in viewport coordinates and groups every control', () => {
+    const { root } = mountWith(prepData({ prepSeconds: 0 }));
+    const details = q<HTMLDetailsElement>(root, 'details.sg-more');
+    const summary = q(root, 'details.sg-more > summary');
+    const popup = q(root, '.sg-more__body');
+    expect(popup.parentElement).toBe(root);
+    expect(popup.hidden).toBe(true);
+    expect(summary.getAttribute('aria-controls')).toBe('sg-training-settings');
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+
+    summary.getBoundingClientRect = () => rect(300, 120, 90, 38);
+    root.getBoundingClientRect = () => rect(200, 40, 800, 700);
+    summary.click();
+    expect(details.open).toBe(true);
+    expect(popup.hidden).toBe(false);
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+    expect(parseFloat(popup.style.left)).toBe(300);
+    expect(parseFloat(popup.style.top)).toBe(166);
+    expect(parseFloat(popup.style.maxHeight)).toBe(520);
+
+    expect(
+      Array.from(root.querySelectorAll('.sg-settings-group__title')).map((el) => el.textContent),
+    ).toEqual(['基础', '干扰', '辅助', '无障碍']);
+    const groupOf = (selector: string): string =>
+      q(root, selector).closest('.sg-settings-group')?.querySelector('.sg-settings-group__title')
+        ?.textContent ?? '';
+    expect(groupOf('select[aria-label="开始前准备倒计时"]')).toBe('基础');
+    expect(groupOf('select[aria-label="盘面模式"]')).toBe('基础');
+    expect(groupOf('select[aria-label="分裂合并干扰"]')).toBe('干扰');
+    expect(groupOf('select[aria-label="旋转模式"]')).toBe('干扰');
+    expect(groupOf('input[aria-label="颜色干扰"]')).toBe('干扰');
+    expect(groupOf('input[aria-label="显示下一个数字提示"]')).toBe('辅助');
+    expect(groupOf('input[aria-label="已点击数字置灰"]')).toBe('辅助');
+    expect(groupOf('input[aria-label="减少动态效果（关闭旋转）"]')).toBe('无障碍');
+
+    const splitField = q<HTMLSelectElement>(root, 'select[aria-label="分裂合并干扰"]').closest(
+      '.sg-field',
+    ) as HTMLElement;
+    const rotationField = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]').closest(
+      '.sg-field',
+    ) as HTMLElement;
+    expect(splitField.hidden).toBe(false);
+    expect(rotationField.hidden).toBe(true);
+    expect(root.querySelector('.sg-settings-grid > .sg-field--wide')).not.toBeNull();
+
+    // Scroll inside the popup must not dismiss it; scrolling outside must.
+    popup.dispatchEvent(new Event('scroll'));
+    expect(details.open).toBe(true);
+    q(root, 'select[aria-label="开始前准备倒计时"]').dispatchEvent(
+      new MouseEvent('click', { bubbles: true }),
+    );
+    expect(details.open).toBe(true);
+    q(root, '.sg-dashboard').dispatchEvent(new Event('scroll'));
+    expect(details.open).toBe(false);
+    expect(popup.hidden).toBe(true);
+
+    summary.click();
+    expect(details.open).toBe(true);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(details.open).toBe(false);
+    expect(popup.hidden).toBe(true);
+    expect(document.activeElement).toBe(summary);
+
+    summary.click();
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(details.open).toBe(false);
+    expect(popup.hidden).toBe(true);
+
+    summary.click();
+    window.dispatchEvent(new Event('resize'));
+    expect(details.open).toBe(false);
+    expect(popup.hidden).toBe(true);
+  });
+
+  it('caps the popup height to the space below the trigger in a short viewport', () => {
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 500 });
+    try {
+      const { root } = mountWith(prepData({ prepSeconds: 0 }));
+      const summary = q(root, 'details.sg-more > summary');
+      const popup = q(root, '.sg-more__body');
+      summary.getBoundingClientRect = () => rect(80, 100, 90, 38);
+      root.getBoundingClientRect = () => rect(32, 40, 256, 420);
+      summary.click();
+      // 500 - 146 - 8 = 346px available below the trigger.
+      expect(parseFloat(popup.style.left)).toBe(80);
+      expect(parseFloat(popup.style.top)).toBe(146);
+      expect(parseFloat(popup.style.maxHeight)).toBe(346);
+    } finally {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight });
+    }
+  });
+
+  it('keeps the popup viewable while locked and switches allowed controls with the pattern', () => {
+    const { root } = mountWith(prepData({ prepSeconds: 0 }));
+    const summary = q(root, 'details.sg-more > summary');
+    const popup = q(root, '.sg-more__body');
+    const lockNotice = q(root, '.sg-more__lock');
+    const splitField = q(root, 'select[aria-label="分裂合并干扰"]').closest(
+      '.sg-field',
+    ) as HTMLElement;
+    const rotationModeField = q(root, 'select[aria-label="旋转模式"]').closest(
+      '.sg-field',
+    ) as HTMLElement;
+    const rotationSpeedField = q(root, 'select[aria-label="旋转速度"]').closest(
+      '.sg-field',
+    ) as HTMLElement;
+    expect(lockNotice.hidden).toBe(true);
+
+    actions(root).primary.click();
+    summary.click();
+    expect(popup.hidden).toBe(false);
+    expect(lockNotice.hidden).toBe(false);
+    expect(lockNotice.textContent).toContain('训练进行中');
+    expect(q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]').disabled).toBe(true);
+    expect(q<HTMLInputElement>(root, 'input[aria-label="颜色干扰"]').disabled).toBe(true);
+
+    actions(root).end.click();
+    expect(root.dataset.phase).toBe('idle');
+    summary.click();
+    expect(lockNotice.hidden).toBe(true);
+    expect(splitField.hidden).toBe(false);
+    expect(rotationModeField.hidden).toBe(true);
+    expect(rotationSpeedField.hidden).toBe(true);
+
+    const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+    patternSelect.value = 'circle';
+    patternSelect.dispatchEvent(new Event('change'));
+    expect(rotationModeField.hidden).toBe(false);
+    expect(rotationSpeedField.hidden).toBe(true);
+    expect(splitField.hidden).toBe(true);
+    const rotationModeSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]');
+    rotationModeSelect.value = 'same';
+    rotationModeSelect.dispatchEvent(new Event('change'));
+    expect(rotationSpeedField.hidden).toBe(false);
+    rotationModeSelect.value = 'off';
+    rotationModeSelect.dispatchEvent(new Event('change'));
+    expect(rotationModeField.hidden).toBe(false);
+    expect(rotationSpeedField.hidden).toBe(true);
+    expect(rotationModeField.classList.contains('sg-field--wide')).toBe(true);
+
+    const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
+    const popupRule = /\.schulte-grid > \.sg-more__body \{[\s\S]*?\n\}/.exec(css)?.[0] ?? '';
+    expect(popupRule).toContain('position: fixed;');
+    expect(popupRule).toContain('width: min(380px, calc(100vw - 32px));');
+    expect(popupRule).toContain('max-height: min(70vh, 520px);');
+    expect(popupRule).toContain('padding: 16px 8px 16px 16px;');
+    expect(popupRule).toContain('overflow-x: hidden;');
+    expect(popupRule).toContain('overflow-y: auto;');
+    expect(popupRule).toContain('border-radius: 12px;');
+    expect(css).not.toContain('@container sg-root (max-width: 827px)');
+  });
+
+  it('removes document listeners on unmount', () => {
+    const ui = mountWith(prepData({ prepSeconds: 0 }));
+    const summary = q(ui.root, 'details.sg-more > summary');
+    summary.click();
+    expect(ui.root.querySelector<HTMLElement>('.sg-more__body')?.hidden).toBe(false);
+    ui.unmount();
+    expect(() => {
+      document.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      document.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('resize'));
+    }).not.toThrow();
+    expect(ui.container.querySelector('.schulte-grid')).toBeNull();
+  });
+});
+
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup();
   vi.useRealTimers();
