@@ -60,7 +60,14 @@ import {
   timedKey,
   toDateKey,
 } from './storage';
-import type { BestRecord, BucketKey, Settings, StorageLike, StoredData } from './storage';
+import type {
+  BestRecord,
+  BucketKey,
+  LoadOutcome,
+  Settings,
+  StorageLike,
+  StoredData,
+} from './storage';
 
 export interface MountOptions {
   storage?: StorageLike;
@@ -82,6 +89,21 @@ function createEl<K extends keyof HTMLElementTagNameMap>(
 
 function setText(node: Element, text: string): void {
   if (node.textContent !== text) node.textContent = text;
+}
+
+function unavailableStorage(reason: string): StorageLike {
+  const fail = (): never => {
+    throw new Error(reason);
+  };
+  return {
+    getItem: fail,
+    setItem: fail,
+    removeItem: fail,
+    key: fail,
+    get length(): number {
+      throw new Error(reason);
+    },
+  };
 }
 
 function formatMs(ms: number): string {
@@ -164,18 +186,31 @@ function readDailyGoal(value: string): DailyGoal | null {
  * removes every listener it created.
  */
 export function mountSchulteGrid(container: HTMLElement, options: MountOptions = {}): () => void {
-  const storage = options.storage ?? window.localStorage;
+  let storage: StorageLike;
+  let storageAccessError: string | null = null;
+  try {
+    storage = options.storage ?? window.localStorage;
+  } catch (error) {
+    storageAccessError = `本地存储不可用：${error instanceof Error ? error.message : String(error)}`;
+    storage = unavailableStorage(storageAccessError);
+  }
   const env: EngineEnv = options.env ?? { rng: Math.random, now: () => Date.now() };
-  const loadOutcome = loadData(storage, env.now());
+  const loadOutcome: LoadOutcome =
+    storageAccessError === null
+      ? loadData(storage, env.now())
+      : { data: createDefaultData(), recovered: false, backupKey: null, error: storageAccessError };
   let data: StoredData = loadOutcome.data;
+  // A failed read or a failed quarantine backup must never overwrite the
+  // original value in localStorage with in-memory defaults.
+  let persistenceBlocked = loadOutcome.error !== null && loadOutcome.backupKey === null;
   let loadMessage: string | null = null;
   if (loadOutcome.error !== null) {
-    if (loadOutcome.recovered) {
-      const backupPart =
-        loadOutcome.backupKey !== null ? `（原数据备份键：${loadOutcome.backupKey}）` : '';
-      loadMessage = `本地数据读取失败，已备份原数据并恢复默认：${loadOutcome.error}${backupPart}`;
+    if (loadOutcome.recovered && loadOutcome.backupKey !== null) {
+      loadMessage = `本地数据读取失败，已备份原数据并恢复默认：${loadOutcome.error}（原数据备份键：${loadOutcome.backupKey}）`;
+    } else if (loadOutcome.recovered) {
+      loadMessage = `本地数据读取失败，备份原数据失败，已保留原数据且未写入默认数据：${loadOutcome.error}`;
     } else {
-      loadMessage = `本地数据读取失败：${loadOutcome.error}`;
+      loadMessage = `本地数据读取失败，已保留原数据且未写入默认数据：${loadOutcome.error}`;
     }
   }
   let actionMessage: string | null = null;
@@ -644,6 +679,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let resetTimer: number | null = null;
   let resetArmed = false;
   let revokeTimer: number | null = null;
+  let pendingExportUrl: string | null = null;
   let lastResultIsNewBest = false;
   let cellButtons: HTMLButtonElement[] = [];
   let ringEls: HTMLDivElement[] = [];
@@ -873,8 +909,11 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   function renderNotice(): void {
     const parts: string[] = [];
     if (loadMessage !== null) parts.push(loadMessage);
-    if (saveFailed)
+    if (persistenceBlocked) {
+      parts.push('本地写入已暂停，以保护原有数据；清除本地数据或重新加载后再试。');
+    } else if (saveFailed) {
       parts.push('本地保存失败，当前更改只保留在此页面，请检查浏览器存储空间或权限。');
+    }
     if (preferencesSaveFailed) parts.push('界面偏好保存失败，当前仅在本次页面生效。');
     if (actionMessage !== null) parts.push(actionMessage);
     noticeEl.hidden = parts.length === 0;
@@ -882,6 +921,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
 
   function persist(): void {
+    if (persistenceBlocked) {
+      renderNotice();
+      return;
+    }
     const ok = saveData(storage, data);
     saveFailed = !ok;
     renderNotice();
@@ -945,6 +988,11 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.dimClicked = String(preferences.dimClicked);
     root.dataset.rotationMode = effectiveRotationMode();
     root.dataset.splitMergeLevel = preferences.pattern === 'grid' ? effectiveSplitMergeLevel() : '';
+    const activeBeforeRender = document.activeElement;
+    const focusedCellValue =
+      activeBeforeRender instanceof HTMLElement && boardEl.contains(activeBeforeRender)
+        ? (activeBeforeRender.dataset.value ?? null)
+        : null;
 
     setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
     setText(metaModeEl, config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`);
@@ -982,7 +1030,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
 
     const signature = `${preferences.pattern}:${preferences.colorInterference ? 'c' : 'n'}:${config.difficulty}:${state.grid.join(',')}`;
+    let boardRebuilt = false;
     if (signature !== renderedGridSignature) {
+      boardRebuilt = true;
       renderedGridSignature = signature;
       resetBoardRotation();
       for (const timer of wrongTimers.values()) window.clearTimeout(timer);
@@ -1061,8 +1111,6 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
               )
               .join(', ')})`,
           );
-          // Clip the button itself so its pointer hit area matches the visible polygon.
-          button.style.clipPath = 'var(--sg-cell-clip)';
         }
         if (ringGroups !== null) {
           const ring = cellLayout.ring ?? 0;
@@ -1124,6 +1172,13 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       const isAccent =
         preferences.colorInterference && !isTarget && Number.isFinite(value) && value % 4 === 0;
       button.classList.toggle('sg-cell--accent', isAccent);
+    }
+    if (boardRebuilt && focusedCellValue !== null) {
+      const replacement = cellButtons.find(
+        (button) => button.dataset.value === focusedCellValue && !button.disabled,
+      );
+      if (replacement) replacement.focus({ preventScroll: true });
+      else if (!primaryBtn.disabled) primaryBtn.focus({ preventScroll: true });
     }
 
     const progressPercent = Math.round((completedCells / totalCells) * 100);
@@ -1652,7 +1707,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const correctClick = click !== null && newClick && click.correct;
     if (newClick && !correctClick) flashWrong(value);
     applyState(next);
-    if (correctClick) flashHit(value);
+    // A completed countdown round rebuilds the board immediately; never flash a
+    // same-valued cell on the new board for the previous round's click.
+    if (correctClick && next.roundRecords.length === beforeRounds) flashHit(value);
     if (correctClick && next.phase === 'running') {
       const roundCompleted = next.roundRecords.length > beforeRounds;
       if (preferences.pattern === 'grid') {
@@ -1802,6 +1859,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const storageOk = clearData(storage, [PREFERENCES_KEY]);
     data = createDefaultData();
     loadMessage = null;
+    if (storageOk) persistenceBlocked = false;
     actionMessage = storageOk ? null : '清空本地旧数据失败，请检查浏览器存储权限。';
     saveFailed = false;
     const now = new Date(env.now());
@@ -1818,12 +1876,19 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   function handleExportClick(): void {
     actionMessage = null;
     try {
+      if (revokeTimer !== null) {
+        window.clearTimeout(revokeTimer);
+        revokeTimer = null;
+        if (pendingExportUrl !== null) URL.revokeObjectURL(pendingExportUrl);
+        pendingExportUrl = null;
+      }
       const json = exportData(data, new Date(env.now()));
       if (typeof URL.createObjectURL !== 'function') {
         throw new Error('当前环境不支持文件下载');
       }
       const blob = new Blob([json], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
+      pendingExportUrl = url;
       const anchor = document.createElement('a');
       anchor.href = url;
       anchor.download = `schulte-grid-${toDateKey(env.now())}.json`;
@@ -1834,7 +1899,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       if (revokeTimer !== null) window.clearTimeout(revokeTimer);
       revokeTimer = window.setTimeout(() => {
         revokeTimer = null;
-        URL.revokeObjectURL(url);
+        if (pendingExportUrl !== null) URL.revokeObjectURL(pendingExportUrl);
+        pendingExportUrl = null;
       }, 1000);
     } catch (error) {
       actionMessage = `导出失败：${error instanceof Error ? error.message : String(error)}`;
@@ -2076,6 +2142,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     resetTimer = null;
     if (revokeTimer !== null) window.clearTimeout(revokeTimer);
     revokeTimer = null;
+    if (pendingExportUrl !== null) URL.revokeObjectURL(pendingExportUrl);
+    pendingExportUrl = null;
     if (frameHandle !== null && typeof window.cancelAnimationFrame === 'function') {
       window.cancelAnimationFrame(frameHandle);
     }

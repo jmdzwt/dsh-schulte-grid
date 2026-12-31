@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { mountSchulteGrid } from '../src/ui';
 import { BACKUP_PREFIX, DATA_KEY, createDefaultData, toDateKey } from '../src/storage';
 import type { Settings, StorageLike, StoredData } from '../src/storage';
@@ -137,6 +139,19 @@ describe('Schulte Grid layout shell', () => {
     difficulty.dispatchEvent(new Event('change', { bubbles: true }));
     expect(root.dataset.difficulty).toBe('3');
     expect(root.querySelectorAll('button.sg-cell')).toHaveLength(9);
+  });
+
+  it('keeps clipped cell hit areas separate from the keyboard focus outline', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8');
+    expect(css).toMatch(
+      /\.sg-board--irregular \.sg-cell,\s*\.sg-board--circle \.sg-cell \{[\s\S]*?clip-path: var\(--sg-cell-clip\);/,
+    );
+    expect(css).toMatch(
+      /\.schulte-grid \.sg-cell:focus-visible \{[\s\S]*?clip-path: none;[\s\S]*?outline-offset: -3px;/,
+    );
+    expect(css).toMatch(
+      /\.sg-main \{[\s\S]*?max-height: 100%;[\s\S]*?overflow-y: auto;[\s\S]*?overscroll-behavior: contain;/,
+    );
   });
 });
 
@@ -629,6 +644,72 @@ describe('Schulte grid sidebar UI', () => {
     expect(actions(root).primary.textContent).toBe('开始');
   });
 
+  it('keeps corrupt data untouched when quarantine backup fails and blocks writes', () => {
+    const storage = new MemoryStorage({ [DATA_KEY]: '{not-json' });
+    storage.failWrites = true;
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const notice = q(root, '.sg-notice');
+
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toContain('本地数据读取失败');
+    expect(notice.textContent).toContain('备份原数据失败');
+    expect(notice.textContent).not.toContain('已备份原数据并恢复默认');
+    expect(notice.textContent).toContain('已保留原数据且未写入默认数据');
+    expect(notice.textContent).toContain('本地写入已暂停');
+    expect(storage.getItem(DATA_KEY)).toBe('{not-json');
+    expect(storage.keys().filter((key) => key.startsWith(BACKUP_PREFIX))).toHaveLength(0);
+
+    const goalSelect = q<HTMLSelectElement>(root, 'select[aria-label="每日目标组数"]');
+    goalSelect.value = '5';
+    goalSelect.dispatchEvent(new Event('change'));
+    expect(summaryValue(root, '今日进度')).toBe('0/5 组');
+    expect(storage.getItem(DATA_KEY)).toBe('{not-json');
+
+    storage.failWrites = false;
+    const clearBtn = q<HTMLButtonElement>(root, 'button[aria-label="清空全部训练数据"]');
+    clearBtn.click();
+    clearBtn.click();
+    expect(q(root, '.sg-notice').hidden).toBe(true);
+    expect(savedData(storage).days).toEqual({});
+    expect(JSON.parse(storage.getItem(DATA_KEY) ?? '{}')).toMatchObject({ schemaVersion: 1 });
+  });
+
+  it('mounts with safe defaults when localStorage is unavailable', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    expect(descriptor?.configurable).toBe(true);
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get: () => {
+        throw new DOMException('storage denied', 'SecurityError');
+      },
+    });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const handle: { unmount?: () => void } = {};
+    try {
+      expect(() => {
+        handle.unmount = mountSchulteGrid(container, {
+          env: { rng: seededRandom(20261228), now: () => Date.now() },
+        });
+      }).not.toThrow();
+      const root = q(container, '.schulte-grid');
+      expect(q(root, '.sg-notice').textContent).toContain('本地存储不可用');
+      expect(q(root, '.sg-notice').textContent).toContain('本地写入已暂停');
+      expect(root.querySelectorAll('.sg-actions > button').length).toBeGreaterThan(3);
+      const goalSelect = q<HTMLSelectElement>(root, 'select[aria-label="每日目标组数"]');
+      expect(() => {
+        goalSelect.value = '5';
+        goalSelect.dispatchEvent(new Event('change'));
+      }).not.toThrow();
+      expect(summaryValue(root, '今日进度')).toBe('0/5 组');
+    } finally {
+      handle.unmount?.();
+      container.remove();
+      if (descriptor) Object.defineProperty(window, 'localStorage', descriptor);
+    }
+  });
+
   it('keeps in-memory changes and warns when saving fails', () => {
     const storage = new MemoryStorage({
       [DATA_KEY]: JSON.stringify(createDefaultData({ dailyGoal: 5 })),
@@ -689,6 +770,41 @@ describe('Schulte grid sidebar UI', () => {
       Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: undefined });
       exportBtn.click();
       expect(q(root, '.sg-notice').textContent).toContain('导出失败');
+    } finally {
+      if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
+      else delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
+      if (originalRevoke) Object.defineProperty(URL, 'revokeObjectURL', originalRevoke);
+      else delete (URL as unknown as { revokeObjectURL?: unknown }).revokeObjectURL;
+    }
+  });
+
+  it('revokes superseded export URLs immediately and pending URLs on unmount', () => {
+    const storage = prepData();
+    const ui = mountWith(storage);
+    const { root, unmount } = ui;
+    const originalCreate = Object.getOwnPropertyDescriptor(URL, 'createObjectURL');
+    const originalRevoke = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL');
+    let next = 0;
+    const createObjectURL = vi.fn(() => `blob:mock-${++next}`);
+    const revokeObjectURL = vi.fn();
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
+    try {
+      const exportBtn = q<HTMLButtonElement>(
+        root,
+        'button[aria-label="导出全部训练数据为 JSON 文件"]',
+      );
+      exportBtn.click();
+      exportBtn.click();
+      expect(createObjectURL).toHaveBeenCalledTimes(2);
+      expect(clickSpy).toHaveBeenCalledTimes(2);
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-1');
+      expect(revokeObjectURL).not.toHaveBeenCalledWith('blob:mock-2');
+      unmount();
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:mock-2');
+      vi.advanceTimersByTime(1000);
+      expect(revokeObjectURL).toHaveBeenCalledTimes(2);
     } finally {
       if (originalCreate) Object.defineProperty(URL, 'createObjectURL', originalCreate);
       else delete (URL as unknown as { createObjectURL?: unknown }).createObjectURL;
@@ -816,7 +932,7 @@ describe('Schulte grid sidebar UI', () => {
         } else {
           expect(button.style.position).toBe('absolute');
           expect(button.style.getPropertyValue('--sg-cell-clip')).toMatch(/^polygon\(/);
-          expect(button.style.clipPath).toBe('var(--sg-cell-clip)');
+          expect(button.style.clipPath).toBe('');
           expect(Number.parseFloat(button.style.getPropertyValue('--sg-value-x'))).toBeGreaterThan(
             0,
           );
@@ -836,6 +952,25 @@ describe('Schulte grid sidebar UI', () => {
       expect(savedData(storage).best['chrono:3']).toBeDefined();
     });
   }
+
+  it('restores cell focus after a timed round rebuilds the board without flashing it', () => {
+    const storage = prepData({ mode: 'timed', timedDuration: 15, prepSeconds: 0, difficulty: 3 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    actions(root).primary.click();
+
+    for (let value = 1; value <= 8; value += 1) cell(root, value).click();
+    const last = cell(root, 9);
+    last.focus();
+    last.click();
+
+    const replacement = cell(root, 9);
+    expect(replacement).not.toBe(last);
+    expect(document.activeElement).toBe(replacement);
+    expect(root.contains(document.activeElement)).toBe(true);
+    expect(replacement.classList.contains('sg-cell--hit')).toBe(false);
+    expect(q(root, '.sg-status').textContent).toContain('已完成 1 轮');
+  });
 
   it('shows shape-specific settings, syncs presets, normalizes switches and persists preferences', () => {
     const storage = prepData({ difficulty: 5, prepSeconds: 0 });
