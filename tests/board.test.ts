@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BOARD_PATTERNS,
   CIRCLE_ROTATION_MODES,
+  IRREGULAR_MORPH_TRIGGER_EVERY,
   ROTATION_MODES,
   ROTATION_DEGREES_PER_SECOND,
   ROTATION_SPEEDS,
@@ -9,6 +10,7 @@ import {
   SPLIT_MERGE_TRIGGER_EVERY,
   generateBoardLayout,
   generateGridBlocks,
+  morphRemainingValues,
 } from '../src/board';
 import type { GridBlock } from '../src/board';
 
@@ -34,6 +36,7 @@ describe('board geometry', () => {
     expect(ROTATION_MODES).toEqual(['off', 'whole', 'same', 'reverse']);
     expect(SPLIT_MERGE_LEVELS).toEqual(['off', 'low', 'medium', 'high']);
     expect(SPLIT_MERGE_TRIGGER_EVERY).toEqual({ low: 10, medium: 8, high: 5 });
+    expect(IRREGULAR_MORPH_TRIGGER_EVERY).toEqual({ low: 8, medium: 5, high: 3 });
     expect(ROTATION_DEGREES_PER_SECOND.off).toBe(0);
     expect(ROTATION_DEGREES_PER_SECOND.fast).toBeGreaterThan(ROTATION_DEGREES_PER_SECOND.medium);
     expect(ROTATION_DEGREES_PER_SECOND.medium).toBeGreaterThan(ROTATION_DEGREES_PER_SECOND.slow);
@@ -215,6 +218,33 @@ describe('board geometry', () => {
           preserved = true;
         }
         expect(preserved).toBe(true);
+      }
+    }
+  });
+
+  it('redistributes only unclicked irregular values and keeps every number once', () => {
+    for (const count of [9, 25, 49]) {
+      const input = Array.from({ length: count }, (_, index) => ((index * 17 + 5) % count) + 1);
+      for (const expected of [1, 2, Math.floor(count / 2), count]) {
+        let seed = 17 + count + expected;
+        const random = (): number => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return seed / 0x100000000;
+        };
+        const original = [...input];
+        const result = morphRemainingValues(input, expected, true, random);
+        expect(input).toEqual(original);
+        expect(result).toHaveLength(count);
+        expect([...result].sort((a, b) => a - b)).toEqual(
+          Array.from({ length: count }, (_, index) => index + 1),
+        );
+        for (let index = 0; index < count; index += 1) {
+          if (input[index]! < expected) expect(result[index]).toBe(input[index]);
+          else expect(result[index]).toBeGreaterThanOrEqual(expected);
+        }
+        const withoutSwap = morphRemainingValues(input, expected, false, random);
+        expect(withoutSwap).toEqual(input);
+        expect(withoutSwap).not.toBe(input);
       }
     }
   });

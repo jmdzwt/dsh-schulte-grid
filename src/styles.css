@@ -2576,6 +2576,56 @@
   }
 }
 
+/* Irregular boards morph in place and redistribute remaining numbers. */
+.sg-board--irregular.sg-board--morph-out {
+  animation: sg-irregular-morph-out 180ms ease-in both;
+}
+
+.sg-board--irregular.sg-board--morph-in {
+  animation: sg-irregular-morph-in 240ms ease-out both;
+}
+
+.schulte-grid[data-phase='paused'] .sg-board--irregular.sg-board--morph-out,
+.schulte-grid[data-phase='paused'] .sg-board--irregular.sg-board--morph-in {
+  animation-play-state: paused;
+}
+
+.schulte-grid[data-reduce-motion='true'] .sg-board--irregular.sg-board--morph-out,
+.schulte-grid[data-reduce-motion='true'] .sg-board--irregular.sg-board--morph-in {
+  animation: none;
+}
+
+@keyframes sg-irregular-morph-out {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  100% {
+    opacity: 0.18;
+    transform: scale(0.962);
+  }
+}
+
+@keyframes sg-irregular-morph-in {
+  0% {
+    opacity: 0.18;
+    transform: scale(0.958);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sg-board--irregular.sg-board--morph-out,
+  .sg-board--irregular.sg-board--morph-in {
+    animation: none;
+  }
+}
+
 /* Settings popup: fixed to the trigger, above the clipped layout panels. */
 .schulte-grid > .sg-more__body {
   position: fixed;

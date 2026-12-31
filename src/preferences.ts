@@ -21,6 +21,8 @@ export interface Preferences {
   rotationSpeed: RotationSpeed;
   rotationMode: RotationMode;
   splitMergeLevel: SplitMergeLevel;
+  irregularMorphLevel: SplitMergeLevel;
+  irregularMorphSwap: boolean;
   reduceMotion: boolean;
   showNextHint: boolean;
   dimClicked: boolean;
@@ -34,6 +36,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   rotationSpeed: 'off',
   rotationMode: 'off',
   splitMergeLevel: 'off',
+  irregularMorphLevel: 'off',
+  irregularMorphSwap: true,
   reduceMotion: false,
   showNextHint: false,
   dimClicked: false,
@@ -41,7 +45,12 @@ export const DEFAULT_PREFERENCES: Preferences = {
 
 export type InterferencePreset = Pick<
   Preferences,
-  'colorInterference' | 'rotationSpeed' | 'rotationMode' | 'splitMergeLevel'
+  | 'colorInterference'
+  | 'rotationSpeed'
+  | 'rotationMode'
+  | 'splitMergeLevel'
+  | 'irregularMorphLevel'
+  | 'irregularMorphSwap'
 >;
 
 /**
@@ -60,24 +69,32 @@ export const INTERFERENCE_PRESETS: Record<
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
     low: {
       colorInterference: true,
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
     medium: {
       colorInterference: true,
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'medium',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
     high: {
       colorInterference: true,
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'high',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
   },
   irregular: {
@@ -86,24 +103,32 @@ export const INTERFERENCE_PRESETS: Record<
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
     low: {
       colorInterference: true,
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'low',
+      irregularMorphSwap: true,
     },
     medium: {
       colorInterference: true,
-      rotationSpeed: 'slow',
-      rotationMode: 'whole',
+      rotationSpeed: 'off',
+      rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'medium',
+      irregularMorphSwap: true,
     },
     high: {
       colorInterference: true,
-      rotationSpeed: 'fast',
-      rotationMode: 'whole',
+      rotationSpeed: 'off',
+      rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'high',
+      irregularMorphSwap: true,
     },
   },
   circle: {
@@ -112,24 +137,32 @@ export const INTERFERENCE_PRESETS: Record<
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
     low: {
       colorInterference: true,
       rotationSpeed: 'off',
       rotationMode: 'off',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
     medium: {
       colorInterference: true,
       rotationSpeed: 'slow',
       rotationMode: 'same',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
     high: {
       colorInterference: true,
       rotationSpeed: 'fast',
       rotationMode: 'reverse',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
     },
   },
 };
@@ -143,26 +176,37 @@ export function normalizePreferencesForPattern(
   pattern: BoardPattern = preferences.pattern,
 ): Preferences {
   const next: Preferences = { ...preferences, pattern };
-  const hasRotation = preferences.rotationMode !== 'off' && preferences.rotationSpeed !== 'off';
 
   if (pattern === 'grid') {
     next.rotationMode = 'off';
     next.rotationSpeed = 'off';
+    next.irregularMorphLevel = 'off';
+    next.irregularMorphSwap = true;
     if (preferences.pattern !== 'grid') next.splitMergeLevel = 'off';
     return next;
   }
 
   next.splitMergeLevel = 'off';
-  if (!hasRotation) {
+  if (pattern === 'irregular') {
     next.rotationMode = 'off';
     next.rotationSpeed = 'off';
+    if (preferences.pattern !== 'irregular') {
+      next.irregularMorphLevel = 'off';
+      next.irregularMorphSwap = true;
+    }
     return next;
   }
 
-  if (pattern === 'irregular') {
-    next.rotationMode = 'whole';
-  } else {
+  next.irregularMorphLevel = 'off';
+  next.irregularMorphSwap = true;
+  const hasRotation =
+    (preferences.rotationMode === 'same' || preferences.rotationMode === 'reverse') &&
+    preferences.rotationSpeed !== 'off';
+  if (hasRotation) {
     next.rotationMode = preferences.rotationMode === 'reverse' ? 'reverse' : 'same';
+  } else {
+    next.rotationMode = 'off';
+    next.rotationSpeed = 'off';
   }
   return next;
 }
@@ -181,6 +225,13 @@ export function matchInterferenceLevel(preferences: Preferences): InterferenceLe
     if (preferences.colorInterference !== preset.colorInterference) continue;
     if (preferences.pattern === 'grid') {
       if (preferences.splitMergeLevel === preset.splitMergeLevel) return level;
+    } else if (preferences.pattern === 'irregular') {
+      if (
+        preferences.irregularMorphLevel === preset.irregularMorphLevel &&
+        preferences.irregularMorphSwap === preset.irregularMorphSwap
+      ) {
+        return level;
+      }
     } else if (
       preferences.rotationMode === preset.rotationMode &&
       preferences.rotationSpeed === preset.rotationSpeed
@@ -227,6 +278,15 @@ export function loadPreferences(storage: StorageLike): Preferences {
         (SPLIT_MERGE_LEVELS as readonly string[]).includes(parsed.splitMergeLevel)
           ? (parsed.splitMergeLevel as SplitMergeLevel)
           : DEFAULT_PREFERENCES.splitMergeLevel,
+      irregularMorphLevel:
+        typeof parsed.irregularMorphLevel === 'string' &&
+        (SPLIT_MERGE_LEVELS as readonly string[]).includes(parsed.irregularMorphLevel)
+          ? (parsed.irregularMorphLevel as SplitMergeLevel)
+          : DEFAULT_PREFERENCES.irregularMorphLevel,
+      irregularMorphSwap:
+        typeof parsed.irregularMorphSwap === 'boolean'
+          ? parsed.irregularMorphSwap
+          : DEFAULT_PREFERENCES.irregularMorphSwap,
       reduceMotion:
         typeof parsed.reduceMotion === 'boolean'
           ? parsed.reduceMotion

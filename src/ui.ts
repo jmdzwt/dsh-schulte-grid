@@ -2,6 +2,7 @@ import styles from './styles.css';
 import {
   BOARD_PATTERNS,
   INTERFERENCE_LEVELS,
+  IRREGULAR_MORPH_TRIGGER_EVERY,
   ROTATION_DEGREES_PER_SECOND,
   ROTATION_MODES,
   ROTATION_SPEEDS,
@@ -9,9 +10,12 @@ import {
   SPLIT_MERGE_TRIGGER_EVERY,
   generateBoardLayout,
   generateGridBlocks,
+  morphRemainingValues,
 } from './board';
 import type {
+  BoardCellLayout,
   BoardPattern,
+  BoardLayout,
   GridBlock,
   InterferenceLevel,
   RotationMode,
@@ -439,6 +443,29 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
   splitMergeField.wrapper.append(splitMergeSelect);
 
+  const irregularMorphField = field('动态形变 / 换位干扰');
+  irregularMorphField.wrapper.classList.add('sg-field--wide');
+  const irregularMorphSelect = createEl('select', 'sg-select');
+  irregularMorphSelect.setAttribute('aria-label', '动态形变/换位干扰');
+  const irregularMorphOptions: Array<[SplitMergeLevel, string]> = [
+    ['off', '关闭'],
+    ['low', `低 · 每 ${IRREGULAR_MORPH_TRIGGER_EVERY.low} 个数字`],
+    ['medium', `中 · 每 ${IRREGULAR_MORPH_TRIGGER_EVERY.medium} 个数字`],
+    ['high', `高 · 每 ${IRREGULAR_MORPH_TRIGGER_EVERY.high} 个数字`],
+  ];
+  for (const [value, label] of irregularMorphOptions) {
+    const option = createEl('option', undefined, label);
+    option.value = value;
+    irregularMorphSelect.append(option);
+  }
+  irregularMorphField.wrapper.append(irregularMorphSelect);
+
+  const irregularSwapLabel = createEl('label', 'sg-check sg-check--wide');
+  const irregularSwapCheckbox = createEl('input');
+  irregularSwapCheckbox.type = 'checkbox';
+  irregularSwapCheckbox.setAttribute('aria-label', '同时换位剩余数字');
+  irregularSwapLabel.append(irregularSwapCheckbox, createEl('span', undefined, '同时换位剩余数字'));
+
   const reduceLabel = createEl('label', 'sg-check sg-check--wide');
   const reduceMotionCheckbox = createEl('input');
   reduceMotionCheckbox.type = 'checkbox';
@@ -447,7 +474,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const preferenceNoteEl = createEl(
     'p',
     'sg-note',
-    '训练中会锁定玩法设置。基础网格使用分裂合并干扰，不规则盘与圆盘使用旋转干扰；切换盘面会自动纠正不适用设置。开启“减少动态效果”后会停用旋转、分裂合并和抖动，取消后恢复原设置。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
+    '训练中会锁定玩法设置。基础网格使用分裂合并，不规则盘使用动态形变与剩余数字换位，圆盘使用同向或内外反向旋转；切换盘面会自动纠正不适用设置。开启“减少动态效果”后会停用旋转、分裂合并、形变换位动画和抖动，取消后恢复原设置。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
   );
   const moreLockNoticeEl = createEl(
     'p',
@@ -471,6 +498,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       interferenceGroupEl,
       colorLabel,
       splitMergeField.wrapper,
+      irregularMorphField.wrapper,
+      irregularSwapLabel,
       rotationModeField.wrapper,
       rotationField.wrapper,
     ]),
@@ -718,6 +747,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let lastFrameAt = 0;
   let rotationDeg = 0;
   let rotationBoost = 0;
+  let morphing = false;
+  let morphTimer: number | null = null;
+  let pendingMorph: { values: number[]; layout: BoardLayout; stage: 'out' | 'in' } | null = null;
   const cellTints = ['#f7f9fc', '#e8f2fc', '#eaf6ef', '#f1eefb', '#faf4e8', '#edf4f8'];
 
   function isSettingsLocked(): boolean {
@@ -737,12 +769,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
 
   function effectiveRotationMode(): RotationMode {
-    if (reducedMotionActive() || preferences.pattern === 'grid') return 'off';
-    if (preferences.rotationMode === 'off' || preferences.rotationSpeed === 'off') return 'off';
-    if (preferences.pattern === 'irregular') {
-      return 'whole';
-    }
-    return preferences.rotationMode === 'reverse' ? 'reverse' : 'same';
+    if (reducedMotionActive() || preferences.pattern !== 'circle') return 'off';
+    if (preferences.rotationMode !== 'same' && preferences.rotationMode !== 'reverse') return 'off';
+    if (preferences.rotationSpeed === 'off') return 'off';
+    return preferences.rotationMode;
   }
 
   function effectiveRotationSpeed(): RotationSpeed {
@@ -759,32 +789,25 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     return preferences.splitMergeLevel;
   }
 
+  function effectiveIrregularMorphLevel(): SplitMergeLevel {
+    if (reducedMotionActive() || preferences.pattern !== 'irregular') return 'off';
+    return preferences.irregularMorphLevel;
+  }
+
   function applyBoardRotation(): void {
-    if (preferences.pattern === 'circle') {
-      boardEl.style.transform = '';
-      const mode = effectiveRotationMode();
-      for (const group of ringEls) {
-        const ring = Number(group.dataset.ring);
-        const direction =
-          ring <= 0 || mode === 'off' ? 0 : mode === 'reverse' ? (ring % 2 === 1 ? 1 : -1) : 1;
-        const angle = rotationDeg * direction;
-        group.style.transform = `rotate(${angle.toFixed(2)}deg)`;
-      }
-      return;
-    }
-    if (preferences.pattern !== 'irregular' || effectiveRotationMode() !== 'whole') {
+    if (preferences.pattern !== 'circle') {
       boardEl.style.transform = '';
       return;
     }
-    if (Math.abs(rotationDeg) < 0.01) {
-      boardEl.style.transform = '';
-      return;
+    boardEl.style.transform = '';
+    const mode = effectiveRotationMode();
+    for (const group of ringEls) {
+      const ring = Number(group.dataset.ring);
+      const direction =
+        ring <= 0 || mode === 'off' ? 0 : mode === 'reverse' ? (ring % 2 === 1 ? 1 : -1) : 1;
+      const angle = rotationDeg * direction;
+      group.style.transform = `rotate(${angle.toFixed(2)}deg)`;
     }
-    const radians = (rotationDeg * Math.PI) / 180;
-    // Rotated rectangular layouts shrink just enough to stay inside their
-    // square stage without ever scrolling the panel.
-    const fit = 1 / (Math.abs(Math.cos(radians)) + Math.abs(Math.sin(radians)));
-    boardEl.style.transform = `rotate(${rotationDeg.toFixed(2)}deg) scale(${fit.toFixed(4)})`;
   }
 
   function resetBoardRotation(): void {
@@ -919,6 +942,140 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     applyGridBlocks(pinnedBlock === null ? '' : pinnedBlock.cells.join('-'));
   }
 
+  function applyCellValue(button: HTMLButtonElement, value: number): void {
+    button.dataset.value = String(value);
+    const valueEl = button.querySelector('.sg-cell__value');
+    if (valueEl !== null) setText(valueEl, String(value));
+    button.setAttribute('aria-label', `数字 ${value}`);
+    if (preferences.colorInterference) {
+      button.dataset.tint = String(value % cellTints.length);
+    } else {
+      delete button.dataset.tint;
+    }
+  }
+
+  function applyCellGeometry(button: HTMLButtonElement, cellLayout: BoardCellLayout): void {
+    const center = cellLayout.center;
+    const points = cellLayout.points;
+    const minX = Math.min(...points.map((point) => point.x));
+    const maxX = Math.max(...points.map((point) => point.x));
+    const minY = Math.min(...points.map((point) => point.y));
+    const maxY = Math.max(...points.map((point) => point.y));
+    const width = Math.max(maxX - minX, 1e-6);
+    const height = Math.max(maxY - minY, 1e-6);
+    button.style.position = 'absolute';
+    button.style.left = `${(minX * 100).toFixed(3)}%`;
+    button.style.top = `${(minY * 100).toFixed(3)}%`;
+    button.style.width = `${(width * 100).toFixed(3)}%`;
+    button.style.height = `${(height * 100).toFixed(3)}%`;
+    button.style.setProperty('--sg-value-x', `${(((center.x - minX) / width) * 100).toFixed(2)}%`);
+    button.style.setProperty('--sg-value-y', `${(((center.y - minY) / height) * 100).toFixed(2)}%`);
+    button.style.setProperty(
+      '--sg-cell-clip',
+      `polygon(${points
+        .map(
+          (point) =>
+            `${(((point.x - minX) / width) * 100).toFixed(2)}% ${(((point.y - minY) / height) * 100).toFixed(2)}%`,
+        )
+        .join(', ')})`,
+    );
+  }
+
+  function clearCellFeedback(): void {
+    for (const timer of wrongTimers.values()) window.clearTimeout(timer);
+    wrongTimers.clear();
+    for (const timer of hitTimers.values()) window.clearTimeout(timer);
+    hitTimers.clear();
+    for (const button of cellButtons) {
+      button.classList.remove('sg-cell--wrong', 'sg-cell--hit');
+    }
+  }
+
+  function cancelIrregularMorph(): void {
+    if (morphTimer !== null) window.clearTimeout(morphTimer);
+    morphTimer = null;
+    morphing = false;
+    pendingMorph = null;
+    boardEl.classList.remove('sg-board--morph-out', 'sg-board--morph-in');
+    root.dataset.irregularMorphing = 'false';
+  }
+
+  function scheduleMorphStep(delay: number): void {
+    if (morphTimer !== null) return;
+    morphTimer = window.setTimeout(() => {
+      morphTimer = null;
+      advanceIrregularMorph();
+    }, delay);
+  }
+
+  function applyMorphLayout(values: readonly number[], layout: BoardLayout): void {
+    for (let index = 0; index < cellButtons.length; index += 1) {
+      const button = cellButtons[index];
+      const cell = layout.cells[index];
+      if (!button || !cell) continue;
+      button.className = 'sg-cell';
+      applyCellValue(button, cell.value);
+      applyCellGeometry(button, cell);
+    }
+    void values;
+  }
+
+  function advanceIrregularMorph(): void {
+    if (disposed || !morphing || pendingMorph === null) return;
+    if (state.phase === 'paused') return;
+    if (state.phase !== 'running') {
+      cancelIrregularMorph();
+      return;
+    }
+    if (pendingMorph.stage === 'out') {
+      applyMorphLayout(pendingMorph.values, pendingMorph.layout);
+      pendingMorph.stage = 'in';
+      boardEl.classList.remove('sg-board--morph-out');
+      boardEl.classList.add('sg-board--morph-in');
+      renderTraining();
+      scheduleMorphStep(240);
+      return;
+    }
+    morphing = false;
+    pendingMorph = null;
+    boardEl.classList.remove('sg-board--morph-in');
+    root.dataset.irregularMorphing = 'false';
+    renderTraining();
+  }
+
+  function startIrregularMorph(next: typeof state): void {
+    if (disposed || morphing) return;
+    const level = effectiveIrregularMorphLevel();
+    if (level === 'off') return;
+    const currentValues = cellButtons.map((button) => Number(button.dataset.value));
+    const values = morphRemainingValues(
+      currentValues,
+      next.expected,
+      preferences.irregularMorphSwap,
+      env.rng,
+    );
+    const seed = gridSeed(
+      level,
+      values,
+      next.correctClicks * 131 + next.expected * 17 + Math.floor(env.rng() * 0x7fffffff),
+    );
+    const layout = generateBoardLayout('irregular', values, seed);
+    clearCellFeedback();
+    morphing = true;
+    pendingMorph = { values, layout, stage: 'out' };
+    root.dataset.irregularMorphing = 'true';
+    boardEl.classList.remove('sg-board--morph-in');
+    boardEl.classList.add('sg-board--morph-out');
+    boardEl.setAttribute('inert', '');
+    for (const button of cellButtons) button.disabled = true;
+    scheduleMorphStep(180);
+  }
+
+  function resumeIrregularMorphIfNeeded(): void {
+    if (!morphing || pendingMorph === null || morphTimer !== null) return;
+    scheduleMorphStep(pendingMorph.stage === 'out' ? 100 : 140);
+  }
+
   function todayKey(): string {
     return toDateKey(env.now());
   }
@@ -1012,6 +1169,13 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.dimClicked = String(preferences.dimClicked);
     root.dataset.rotationMode = effectiveRotationMode();
     root.dataset.splitMergeLevel = preferences.pattern === 'grid' ? effectiveSplitMergeLevel() : '';
+    root.dataset.irregularMorphLevel =
+      preferences.pattern === 'irregular' ? effectiveIrregularMorphLevel() : '';
+    root.dataset.irregularMorphSwap = String(preferences.irregularMorphSwap);
+    if (morphing && state.phase !== 'running' && state.phase !== 'paused') {
+      cancelIrregularMorph();
+    }
+    root.dataset.irregularMorphing = String(morphing);
     const activeBeforeRender = document.activeElement;
     const focusedCellValue =
       activeBeforeRender instanceof HTMLElement && boardEl.contains(activeBeforeRender)
@@ -1058,6 +1222,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     if (signature !== renderedGridSignature) {
       boardRebuilt = true;
       renderedGridSignature = signature;
+      cancelIrregularMorph();
       resetBoardRotation();
       for (const timer of wrongTimers.values()) window.clearTimeout(timer);
       wrongTimers.clear();
@@ -1095,46 +1260,13 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       for (const [cellIndex, cellLayout] of layout.cells.entries()) {
         const button = createEl('button', 'sg-cell');
         button.type = 'button';
-        button.dataset.value = String(cellLayout.value);
         if (preferences.pattern === 'circle' && cellIndex === 0) {
           button.dataset.circleCenter = 'true';
         }
         button.append(createEl('span', 'sg-cell__value', String(cellLayout.value)));
-        button.setAttribute('aria-label', `数字 ${cellLayout.value}`);
-        if (preferences.colorInterference) {
-          button.dataset.tint = String(cellLayout.value % cellTints.length);
-        }
+        applyCellValue(button, cellLayout.value);
         if (preferences.pattern !== 'grid') {
-          const center = cellLayout.center;
-          const points = cellLayout.points;
-          const minX = Math.min(...points.map((point) => point.x));
-          const maxX = Math.max(...points.map((point) => point.x));
-          const minY = Math.min(...points.map((point) => point.y));
-          const maxY = Math.max(...points.map((point) => point.y));
-          const width = Math.max(maxX - minX, 1e-6);
-          const height = Math.max(maxY - minY, 1e-6);
-          button.style.position = 'absolute';
-          button.style.left = `${(minX * 100).toFixed(3)}%`;
-          button.style.top = `${(minY * 100).toFixed(3)}%`;
-          button.style.width = `${(width * 100).toFixed(3)}%`;
-          button.style.height = `${(height * 100).toFixed(3)}%`;
-          button.style.setProperty(
-            '--sg-value-x',
-            `${(((center.x - minX) / width) * 100).toFixed(2)}%`,
-          );
-          button.style.setProperty(
-            '--sg-value-y',
-            `${(((center.y - minY) / height) * 100).toFixed(2)}%`,
-          );
-          button.style.setProperty(
-            '--sg-cell-clip',
-            `polygon(${points
-              .map(
-                (point) =>
-                  `${(((point.x - minX) / width) * 100).toFixed(2)}% ${(((point.y - minY) / height) * 100).toFixed(2)}%`,
-              )
-              .join(', ')})`,
-          );
+          applyCellGeometry(button, cellLayout);
         }
         if (ringGroups !== null) {
           const ring = cellLayout.ring ?? 0;
@@ -1179,7 +1311,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       }
     }
 
-    const interactive = phase === 'running';
+    const interactive = phase === 'running' && !morphing;
     if (interactive) boardEl.removeAttribute('inert');
     else boardEl.setAttribute('inert', '');
     for (const button of cellButtons) {
@@ -1357,6 +1489,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const effectiveMode = effectiveRotationMode();
     const effectiveSpeed = effectiveRotationSpeed();
     const effectiveSplit = effectiveSplitMergeLevel();
+    const effectiveMorph = effectiveIrregularMorphLevel();
     modeSelect.value = config.mode;
     difficultySelect.value = String(config.difficulty);
     durationSelect.value = String(config.timedDuration);
@@ -1369,11 +1502,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     dimClickedCheckbox.checked = preferences.dimClicked;
     reduceMotionCheckbox.checked = preferences.reduceMotion;
     const allowedRotationModes: readonly RotationMode[] =
-      preferences.pattern === 'grid'
-        ? []
-        : preferences.pattern === 'irregular'
-          ? ['off', 'whole']
-          : ['off', 'same', 'reverse'];
+      preferences.pattern === 'circle' ? ['off', 'same', 'reverse'] : [];
     const renderedModes = Array.from(rotationModeSelect.options).map((option) => option.value);
     if (
       renderedModes.length !== allowedRotationModes.length ||
@@ -1390,10 +1519,15 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     rotationModeSelect.value = allowedRotationModes.length > 0 ? effectiveMode : '';
     rotationSelect.value = effectiveSpeed;
     splitMergeSelect.value = effectiveSplit;
-    rotationModeField.wrapper.hidden = preferences.pattern === 'grid';
-    rotationField.wrapper.hidden = preferences.pattern === 'grid' || effectiveMode === 'off';
+    irregularMorphSelect.value = effectiveMorph;
+    irregularSwapCheckbox.checked = preferences.irregularMorphSwap;
+    rotationModeField.wrapper.hidden = preferences.pattern !== 'circle';
+    rotationField.wrapper.hidden = preferences.pattern !== 'circle' || effectiveMode === 'off';
     rotationModeField.wrapper.classList.toggle('sg-field--wide', rotationField.wrapper.hidden);
     splitMergeField.wrapper.hidden = preferences.pattern !== 'grid';
+    irregularMorphField.wrapper.hidden = preferences.pattern !== 'irregular';
+    irregularMorphField.wrapper.classList.toggle('sg-field--wide', effectiveMorph === 'off');
+    irregularSwapLabel.hidden = preferences.pattern !== 'irregular' || effectiveMorph === 'off';
     modeSelect.disabled = locked;
     difficultySelect.disabled = locked;
     durationSelect.disabled = locked;
@@ -1402,18 +1536,24 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     colorCheckbox.disabled = locked;
     nextHintCheckbox.disabled = locked;
     dimClickedCheckbox.disabled = locked;
-    rotationModeSelect.disabled = locked || motionReduced || preferences.pattern === 'grid';
+    rotationModeSelect.disabled = locked || motionReduced || preferences.pattern !== 'circle';
     rotationModeSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
     rotationSelect.disabled = locked || motionReduced || effectiveMode === 'off';
     rotationSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
     splitMergeSelect.disabled = locked || motionReduced;
     splitMergeSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
+    irregularMorphSelect.disabled = locked || motionReduced || effectiveMorph === 'off';
+    irregularMorphSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
+    irregularSwapCheckbox.disabled = locked || motionReduced || effectiveMorph === 'off';
+    irregularSwapCheckbox.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
     reduceMotionCheckbox.disabled = locked;
     const matchedLevel = matchInterferenceLevel({
       ...preferences,
       rotationMode: effectiveMode,
       rotationSpeed: effectiveSpeed,
       splitMergeLevel: preferences.pattern === 'grid' ? effectiveSplit : 'off',
+      irregularMorphLevel: preferences.pattern === 'irregular' ? effectiveMorph : 'off',
+      irregularMorphSwap: preferences.irregularMorphSwap,
     });
     interferenceCustomEl.hidden = matchedLevel !== null;
     for (const button of interferenceButtons) {
@@ -1429,6 +1569,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.dimClicked = String(preferences.dimClicked);
     root.dataset.rotationMode = effectiveMode;
     root.dataset.splitMergeLevel = preferences.pattern === 'grid' ? effectiveSplit : '';
+    root.dataset.irregularMorphLevel = preferences.pattern === 'irregular' ? effectiveMorph : '';
+    root.dataset.irregularMorphSwap = String(preferences.irregularMorphSwap);
+    root.dataset.irregularMorphing = String(morphing);
     root.dataset.settingsLocked = String(locked);
     moreLockNoticeEl.hidden = !locked;
     if (!rotationMotionEnabled()) resetBoardRotation();
@@ -1688,6 +1831,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       renderTraining();
       renderControls();
     }
+    if (previous.phase === 'paused' && state.phase === 'running') {
+      resumeIrregularMorphIfNeeded();
+    }
   }
 
   function commitAction(action: EngineAction): void {
@@ -1763,6 +1909,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
 
   function handleBoardClick(event: MouseEvent): void {
+    if (morphing) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
     const button = target.closest<HTMLButtonElement>('button.sg-cell');
@@ -1795,6 +1942,17 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
           completedNumbers % SPLIT_MERGE_TRIGGER_EVERY[level] === 0
         ) {
           reorganizeGridBlocks(value, next);
+        }
+      } else if (preferences.pattern === 'irregular') {
+        const level = effectiveIrregularMorphLevel();
+        const completedNumbers = next.expected - 1;
+        if (
+          !roundCompleted &&
+          level !== 'off' &&
+          completedNumbers > 0 &&
+          completedNumbers % IRREGULAR_MORPH_TRIGGER_EVERY[level] === 0
+        ) {
+          startIrregularMorph(next);
         }
       } else if (rotationMotionEnabled() && (roundCompleted || value % 3 === 0)) {
         triggerStepRotation(roundCompleted ? 'round' : 'click');
@@ -1830,6 +1988,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     if (state.phase !== 'preparing' && state.phase !== 'running' && state.phase !== 'paused')
       return;
     resetResetArmed();
+    cancelIrregularMorph();
     lastResultIsNewBest = false;
     const next = dispatch(state, { type: 'END' }, env);
     if (next === state) return;
@@ -1889,6 +2048,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     if (resetArmed) {
       resetResetArmed();
       clearHint();
+      cancelIrregularMorph();
       performAction({ type: 'RESET' });
       resetBoardRotation();
       showHint('已重置当前训练，历史记录未受影响。');
@@ -1912,6 +2072,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       return;
     }
     clearHint();
+    cancelIrregularMorph();
     performAction({ type: 'RESET' });
     resetBoardRotation();
     showHint('已重新生成当前盘面，历史记录未受影响。');
@@ -1989,6 +2150,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
     preferences = normalizePreferencesForPattern(next, next.pattern);
     preferencesSaveFailed = !savePreferences(storage, preferences);
+    if (effectiveIrregularMorphLevel() === 'off') cancelIrregularMorph();
     if (!rotationMotionEnabled()) resetBoardRotation();
     renderAll();
   }
@@ -2088,7 +2250,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       if (speed === 'off') {
         next = { ...next, rotationMode: 'off' };
       } else if (preferences.rotationMode === 'off') {
-        next = { ...next, rotationMode: preferences.pattern === 'irregular' ? 'whole' : 'same' };
+        next = {
+          ...next,
+          rotationMode: preferences.pattern === 'circle' ? 'same' : 'off',
+        };
       }
       updatePreferences(next);
     }
@@ -2099,7 +2264,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       return;
     }
     const allowed: readonly RotationMode[] =
-      preferences.pattern === 'irregular' ? ['off', 'whole'] : ['off', 'same', 'reverse'];
+      preferences.pattern === 'circle' ? ['off', 'same', 'reverse'] : [];
     const mode =
       (ROTATION_MODES as readonly string[]).includes(rotationModeSelect.value) &&
       (allowed as readonly string[]).includes(rotationModeSelect.value)
@@ -2124,6 +2289,26 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       ? (splitMergeSelect.value as SplitMergeLevel)
       : null;
     if (level !== null) updatePreferences({ ...preferences, splitMergeLevel: level });
+  });
+  irregularMorphSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    const level = (SPLIT_MERGE_LEVELS as readonly string[]).includes(irregularMorphSelect.value)
+      ? (irregularMorphSelect.value as SplitMergeLevel)
+      : null;
+    if (level !== null) updatePreferences({ ...preferences, irregularMorphLevel: level });
+  });
+  irregularSwapCheckbox.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    updatePreferences({
+      ...preferences,
+      irregularMorphSwap: irregularSwapCheckbox.checked,
+    });
   });
   reduceMotionCheckbox.addEventListener('change', () => {
     if (isSettingsLocked()) {
@@ -2299,6 +2484,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       window.cancelAnimationFrame(frameHandle);
     }
     frameHandle = null;
+    cancelIrregularMorph();
     for (const timer of wrongTimers.values()) window.clearTimeout(timer);
     wrongTimers.clear();
     for (const timer of hitTimers.values()) window.clearTimeout(timer);

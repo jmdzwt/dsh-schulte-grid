@@ -1241,9 +1241,16 @@ describe('Schulte grid sidebar UI', () => {
     const rotationModeSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]');
     const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
     const splitMergeSelect = q<HTMLSelectElement>(root, 'select[aria-label="分裂合并干扰"]');
+    const irregularMorphSelect = q<HTMLSelectElement>(
+      root,
+      'select[aria-label="动态形变/换位干扰"]',
+    );
+    const irregularSwapCheckbox = q<HTMLInputElement>(root, 'input[aria-label="同时换位剩余数字"]');
     const rotationModeField = rotationModeSelect.closest<HTMLElement>('.sg-field')!;
     const rotationSpeedField = rotationSelect.closest<HTMLElement>('.sg-field')!;
     const splitMergeField = splitMergeSelect.closest<HTMLElement>('.sg-field')!;
+    const irregularMorphField = irregularMorphSelect.closest<HTMLElement>('.sg-field')!;
+    const irregularSwapLabel = irregularSwapCheckbox.closest<HTMLElement>('.sg-check')!;
     const customLabel = q<HTMLElement>(root, '.sg-interference__custom');
     const reduceCheckbox = q<HTMLInputElement>(
       root,
@@ -1261,6 +1268,8 @@ describe('Schulte grid sidebar UI', () => {
     expect(rotationModeSelect.disabled).toBe(true);
     expect(visibleRotationModes()).toEqual([]);
     expect(splitMergeSelect.value).toBe('off');
+    expect(irregularMorphField.hidden).toBe(true);
+    expect(irregularSwapLabel.hidden).toBe(true);
 
     levelButton('high').click();
     expect(patternSelect.value).toBe('grid');
@@ -1288,40 +1297,66 @@ describe('Schulte grid sidebar UI', () => {
     patternSelect.dispatchEvent(new Event('change'));
     expect(splitMergeField.hidden).toBe(true);
     expect(splitMergeSelect.value).toBe('off');
-    expect(rotationModeField.hidden).toBe(false);
-    expect(visibleRotationModes()).toEqual(['off', 'whole']);
-    expect(rotationModeSelect.value).toBe('off');
+    expect(rotationModeField.hidden).toBe(true);
+    expect(visibleRotationModes()).toEqual([]);
     expect(rotationSpeedField.hidden).toBe(true);
+    expect(irregularMorphField.hidden).toBe(false);
+    expect(irregularMorphSelect.value).toBe('off');
+    expect(irregularSwapLabel.hidden).toBe(true);
+    expect(customLabel.hidden).toBe(false);
+    irregularMorphSelect.value = 'low';
+    irregularMorphSelect.dispatchEvent(new Event('change'));
+    expect(irregularSwapLabel.hidden).toBe(false);
     expect(levelButton('low').getAttribute('aria-pressed')).toBe('true');
-    rotationModeSelect.value = 'whole';
-    rotationModeSelect.dispatchEvent(new Event('change'));
-    expect(rotationSelect.value).toBe('slow');
-    expect(rotationSpeedField.hidden).toBe(false);
+    irregularMorphSelect.value = 'medium';
+    irregularMorphSelect.dispatchEvent(new Event('change'));
     expect(levelButton('medium').getAttribute('aria-pressed')).toBe('true');
-    rotationSelect.value = 'fast';
-    rotationSelect.dispatchEvent(new Event('change'));
+    irregularSwapCheckbox.checked = false;
+    irregularSwapCheckbox.dispatchEvent(new Event('change'));
+    expect(customLabel.hidden).toBe(false);
+    expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null')).toMatchObject({
+      irregularMorphLevel: 'medium',
+      irregularMorphSwap: false,
+    });
+    irregularSwapCheckbox.checked = true;
+    irregularSwapCheckbox.dispatchEvent(new Event('change'));
+    irregularMorphSelect.value = 'high';
+    irregularMorphSelect.dispatchEvent(new Event('change'));
     expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
     colorCheckbox.checked = false;
     colorCheckbox.dispatchEvent(new Event('change'));
     expect(customLabel.hidden).toBe(false);
+    colorCheckbox.checked = true;
+    colorCheckbox.dispatchEvent(new Event('change'));
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
 
     patternSelect.value = 'circle';
     patternSelect.dispatchEvent(new Event('change'));
     expect(splitMergeField.hidden).toBe(true);
+    expect(irregularMorphField.hidden).toBe(true);
+    expect(irregularSwapLabel.hidden).toBe(true);
+    expect(irregularMorphSelect.value).toBe('off');
     expect(visibleRotationModes()).toEqual(['off', 'same', 'reverse']);
-    expect(rotationModeSelect.value).toBe('same');
-    expect(rotationSelect.value).toBe('fast');
+    expect(rotationModeSelect.value).toBe('off');
+    expect(rotationSpeedField.hidden).toBe(true);
+    expect(levelButton('low').getAttribute('aria-pressed')).toBe('true');
+    rotationModeSelect.value = 'same';
+    rotationModeSelect.dispatchEvent(new Event('change'));
+    expect(rotationSelect.value).toBe('slow');
+    expect(rotationSpeedField.hidden).toBe(false);
+    expect(levelButton('medium').getAttribute('aria-pressed')).toBe('true');
     rotationModeSelect.value = 'reverse';
     rotationModeSelect.dispatchEvent(new Event('change'));
     expect(customLabel.hidden).toBe(false);
+    rotationSelect.value = 'fast';
+    rotationSelect.dispatchEvent(new Event('change'));
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
     rotationSelect.value = 'off';
     rotationSelect.dispatchEvent(new Event('change'));
     expect(rotationModeSelect.value).toBe('off');
     expect(rotationSpeedField.hidden).toBe(true);
-    expect(levelButton('none').getAttribute('aria-pressed')).toBe('true');
+    expect(levelButton('low').getAttribute('aria-pressed')).toBe('true');
 
-    colorCheckbox.checked = true;
-    colorCheckbox.dispatchEvent(new Event('change'));
     rotationModeSelect.value = 'reverse';
     rotationModeSelect.dispatchEvent(new Event('change'));
     rotationSelect.value = 'fast';
@@ -1342,6 +1377,8 @@ describe('Schulte grid sidebar UI', () => {
       rotationMode: 'reverse',
       rotationSpeed: 'fast',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
       reduceMotion: true,
     });
     reduceCheckbox.checked = false;
@@ -1357,6 +1394,8 @@ describe('Schulte grid sidebar UI', () => {
       rotationSpeed: 'fast',
       rotationMode: 'reverse',
       splitMergeLevel: 'off',
+      irregularMorphLevel: 'off',
+      irregularMorphSwap: true,
       reduceMotion: false,
       showNextHint: false,
       dimClicked: false,
@@ -1764,7 +1803,177 @@ describe('Schulte grid sidebar UI', () => {
     expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('rotates the board with requestAnimationFrame and keeps clicks accurate', () => {
+  it('morphs irregular boards on the high cadence, locks clicks, and freezes while paused', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+    const morphSelect = q<HTMLSelectElement>(root, 'select[aria-label="动态形变/换位干扰"]');
+    patternSelect.value = 'irregular';
+    patternSelect.dispatchEvent(new Event('change'));
+    morphSelect.value = 'high';
+    morphSelect.dispatchEvent(new Event('change'));
+    const dimCheckbox = q<HTMLInputElement>(root, 'input[aria-label="已点击数字置灰"]');
+    dimCheckbox.checked = true;
+    dimCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.pattern).toBe('irregular');
+    expect(root.dataset.rotationMode).toBe('off');
+    expect(root.dataset.irregularMorphLevel).toBe('high');
+    expect(root.dataset.irregularMorphSwap).toBe('true');
+    expect(q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]').options).toHaveLength(0);
+
+    const valuesInDom = (): number[] =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-cell'))
+        .map((button) => Number(button.dataset.value))
+        .sort((a, b) => a - b);
+    const clipSignature = (): string =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-cell'))
+        .map((button) => button.style.getPropertyValue('--sg-cell-clip'))
+        .join('|');
+    const targets = (): string => q(root, '.sg-target strong').textContent ?? '';
+    const progress = root.querySelector('.sg-progress');
+    const buttonsEnabled = (): boolean =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-cell')).every(
+        (button) => !button.disabled,
+      );
+
+    actions(root).primary.click();
+    const initialClip = clipSignature();
+    cell(root, 1).click();
+    cell(root, 2).click();
+    expect(root.dataset.irregularMorphing).toBe('false');
+    cell(root, 3).click();
+    expect(root.dataset.irregularMorphing).toBe('true');
+    const board = q(root, '.sg-board');
+    expect(board.classList.contains('sg-board--morph-out')).toBe(true);
+    expect(board.hasAttribute('inert')).toBe(true);
+    expect(buttonsEnabled()).toBe(false);
+    expect(progress?.getAttribute('aria-valuenow')).toBe('3');
+    expect(targets()).toBe('4');
+    cell(root, 4).click();
+    expect(progress?.getAttribute('aria-valuenow')).toBe('3');
+    expect(targets()).toBe('4');
+
+    vi.advanceTimersByTime(180);
+    expect(board.classList.contains('sg-board--morph-in')).toBe(true);
+    expect(board.hasAttribute('inert')).toBe(true);
+    expect(valuesInDom()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(clipSignature()).not.toBe(initialClip);
+    for (const value of [1, 2, 3]) {
+      expect(cell(root, value).classList.contains('sg-cell--done')).toBe(true);
+    }
+    vi.advanceTimersByTime(240);
+    expect(root.dataset.irregularMorphing).toBe('false');
+    expect(board.classList.contains('sg-board--morph-in')).toBe(false);
+    expect(board.hasAttribute('inert')).toBe(false);
+    expect(buttonsEnabled()).toBe(true);
+    expect(progress?.getAttribute('aria-valuenow')).toBe('3');
+    expect(targets()).toBe('4');
+    expect(savedData(storage).days[TODAY]).toBeUndefined();
+
+    cell(root, 4).click();
+    cell(root, 5).click();
+    expect(root.dataset.irregularMorphing).toBe('false');
+    cell(root, 6).click();
+    expect(root.dataset.irregularMorphing).toBe('true');
+    const clipBeforePause = clipSignature();
+    actions(root).primary.click();
+    expect(root.dataset.phase).toBe('paused');
+    vi.advanceTimersByTime(600);
+    expect(root.dataset.irregularMorphing).toBe('true');
+    expect(clipSignature()).toBe(clipBeforePause);
+    expect(board.classList.contains('sg-board--morph-out')).toBe(true);
+    expect(progress?.getAttribute('aria-valuenow')).toBe('6');
+    actions(root).primary.click();
+    expect(root.dataset.phase).toBe('running');
+    vi.advanceTimersByTime(100);
+    expect(board.classList.contains('sg-board--morph-in')).toBe(true);
+    expect(valuesInDom()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    vi.advanceTimersByTime(240);
+    expect(root.dataset.irregularMorphing).toBe('false');
+    expect(targets()).toBe('7');
+    expect(buttonsEnabled()).toBe(true);
+
+    for (const value of [7, 8, 9]) cell(root, value).click();
+    expect(root.dataset.phase).toBe('finished');
+    expect(savedData(storage).best['chrono:3']).toBeDefined();
+    expect(savedData(storage).recent['chrono:3']).toHaveLength(1);
+    ui.unmount();
+    ui.container.remove();
+  });
+
+  it('resets irregular morph animations on end/restart and honors reduced motion', () => {
+    const storage = prepData({ difficulty: 3, prepSeconds: 0 });
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+    const morphSelect = q<HTMLSelectElement>(root, 'select[aria-label="动态形变/换位干扰"]');
+    const swapCheckbox = q<HTMLInputElement>(root, 'input[aria-label="同时换位剩余数字"]');
+    const reduceCheckbox = q<HTMLInputElement>(
+      root,
+      'input[aria-label="减少动态效果（关闭旋转）"]',
+    );
+    patternSelect.value = 'irregular';
+    patternSelect.dispatchEvent(new Event('change'));
+    morphSelect.value = 'high';
+    morphSelect.dispatchEvent(new Event('change'));
+    swapCheckbox.checked = false;
+    swapCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.irregularMorphLevel).toBe('high');
+    expect(root.dataset.irregularMorphSwap).toBe('false');
+
+    reduceCheckbox.checked = true;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.irregularMorphLevel).toBe('off');
+    expect(root.dataset.irregularMorphSwap).toBe('false');
+    expect(morphSelect.disabled).toBe(true);
+    expect(swapCheckbox.disabled).toBe(true);
+    actions(root).primary.click();
+    for (const value of [1, 2, 3, 4, 5, 6]) cell(root, value).click();
+    vi.advanceTimersByTime(600);
+    expect(root.dataset.irregularMorphing).toBe('false');
+    expect(q(root, '.sg-board').className).not.toContain('morph');
+    expect(q(root, '.sg-target strong').textContent).toBe('7');
+    expect(q(root, '.sg-progress').getAttribute('aria-valuenow')).toBe('6');
+
+    actions(root).end.click();
+    reduceCheckbox.checked = false;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.irregularMorphLevel).toBe('high');
+    expect(root.dataset.irregularMorphSwap).toBe('false');
+    expect(morphSelect.disabled).toBe(false);
+    expect(swapCheckbox.disabled).toBe(false);
+
+    actions(root).primary.click();
+    for (const value of [1, 2, 3]) cell(root, value).click();
+    expect(root.dataset.irregularMorphing).toBe('true');
+    actions(root).restart.click();
+    expect(root.dataset.irregularMorphing).toBe('false');
+    expect(q(root, '.sg-board').className).not.toContain('morph');
+    expect(root.dataset.phase).toBe('running');
+    vi.advanceTimersByTime(600);
+    expect(root.dataset.irregularMorphing).toBe('false');
+    expect(q(root, '.sg-target strong').textContent).toBe('1');
+
+    for (const value of [1, 2, 3]) cell(root, value).click();
+    expect(root.dataset.irregularMorphing).toBe('true');
+    actions(root).end.click();
+    expect(root.dataset.irregularMorphing).toBe('false');
+    expect(q(root, '.sg-board').className).not.toContain('morph');
+    expect(root.dataset.phase).toBe('idle');
+    vi.advanceTimersByTime(600);
+    expect(root.querySelectorAll('button.sg-cell')).toHaveLength(9);
+    expect(
+      Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-cell'))
+        .map((button) => Number(button.dataset.value))
+        .sort((a, b) => a - b),
+    ).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(savedData(storage).best['chrono:3']).toBeUndefined();
+    ui.unmount();
+    ui.container.remove();
+  });
+
+  it('rotates circle rings with requestAnimationFrame and keeps clicks accurate', () => {
     const frames: FrameRequestCallback[] = [];
     const originalRaf = window.requestAnimationFrame;
     const originalCaf = window.cancelAnimationFrame;
@@ -1786,8 +1995,11 @@ describe('Schulte grid sidebar UI', () => {
       const ui = mountWith(storage);
       const { root } = ui;
       const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
-      patternSelect.value = 'irregular';
+      patternSelect.value = 'circle';
       patternSelect.dispatchEvent(new Event('change'));
+      const rotationModeSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]');
+      rotationModeSelect.value = 'same';
+      rotationModeSelect.dispatchEvent(new Event('change'));
       const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
       rotationSelect.value = 'slow';
       rotationSelect.dispatchEvent(new Event('change'));
@@ -1799,8 +2011,9 @@ describe('Schulte grid sidebar UI', () => {
       expect(frame).toBeDefined();
       frame?.(Date.now());
       const board = q(root, '.sg-board');
-      expect(board.style.transform).toContain('rotate(');
-      expect(board.style.transform).toContain('scale(');
+      expect(board.style.transform).toBe('');
+      const rings = Array.from(root.querySelectorAll<HTMLDivElement>('.sg-ring'));
+      expect(rings[1]?.style.transform).toContain('rotate(');
 
       cell(root, 1).click();
       cell(root, 2).click();
@@ -1826,12 +2039,15 @@ describe('Schulte grid sidebar UI', () => {
     const storage = prepData({ difficulty: 3, prepSeconds: 0 });
     const { root } = mountWith(storage);
     const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
-    patternSelect.value = 'irregular';
+    patternSelect.value = 'circle';
     patternSelect.dispatchEvent(new Event('change'));
+    const rotationModeSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]');
+    rotationModeSelect.value = 'reverse';
+    rotationModeSelect.dispatchEvent(new Event('change'));
     const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
     rotationSelect.value = 'fast';
     rotationSelect.dispatchEvent(new Event('change'));
-    expect(root.dataset.rotationMode).toBe('whole');
+    expect(root.dataset.rotationMode).toBe('reverse');
     const reduceCheckbox = q<HTMLInputElement>(
       root,
       'input[aria-label="减少动态效果（关闭旋转）"]',
@@ -2114,8 +2330,12 @@ describe('Schulte grid sidebar UI', () => {
 
       patternSelect.value = 'irregular';
       patternSelect.dispatchEvent(new Event('change'));
-      expect(rotationModeSelect.disabled).toBe(false);
-      expect(rotationModeSelect.value).toBe('whole');
+      expect(rotationModeSelect.disabled).toBe(true);
+      expect(rotationModeSelect.closest<HTMLElement>('.sg-field')?.hidden).toBe(true);
+      expect(root.dataset.rotationMode).toBe('off');
+      expect(q<HTMLSelectElement>(root, 'select[aria-label="动态形变/换位干扰"]').value).toBe(
+        'off',
+      );
       expect(q(root, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
     } finally {
       Object.defineProperty(window, 'requestAnimationFrame', {

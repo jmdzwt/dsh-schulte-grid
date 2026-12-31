@@ -26,6 +26,13 @@ export const SPLIT_MERGE_TRIGGER_EVERY: Record<Exclude<SplitMergeLevel, 'off'>, 
   high: 5,
 };
 
+/** Frequency of irregular-board morphs, measured in completed numbers. */
+export const IRREGULAR_MORPH_TRIGGER_EVERY: Record<Exclude<SplitMergeLevel, 'off'>, number> = {
+  low: 8,
+  medium: 5,
+  high: 3,
+};
+
 const SPLIT_MERGE_TARGET_QUADS: Record<Exclude<SplitMergeLevel, 'off'>, number> = {
   low: 0,
   medium: 1,
@@ -91,6 +98,32 @@ function seededRandom(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/**
+ * Redistribute only the numbers that have not been clicked yet. Values below
+ * `expected` keep their positions so their completed state stays intact.
+ * Returning a fresh array also keeps the engine state immutable.
+ */
+export function morphRemainingValues(
+  values: readonly number[],
+  expected: number,
+  swap: boolean,
+  random: () => number = Math.random,
+): number[] {
+  const next = [...values];
+  if (!swap) return next;
+  const remainingIndexes: number[] = [];
+  for (let index = 0; index < next.length; index += 1) {
+    if (next[index]! >= expected) remainingIndexes.push(index);
+  }
+  for (let index = remainingIndexes.length - 1; index > 0; index -= 1) {
+    const target = Math.min(index, Math.floor(random() * (index + 1)));
+    const left = remainingIndexes[index]!;
+    const right = remainingIndexes[target]!;
+    [next[left], next[right]] = [next[right]!, next[left]!];
+  }
+  return next;
 }
 
 function roundCoordinate(value: number): number {
