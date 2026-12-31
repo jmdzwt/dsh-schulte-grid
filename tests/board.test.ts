@@ -2,10 +2,15 @@ import { describe, expect, it } from 'vitest';
 import {
   BOARD_PATTERNS,
   CIRCLE_ROTATION_MODES,
+  ROTATION_MODES,
   ROTATION_DEGREES_PER_SECOND,
   ROTATION_SPEEDS,
+  SPLIT_MERGE_LEVELS,
+  SPLIT_MERGE_TRIGGER_EVERY,
   generateBoardLayout,
+  generateGridBlocks,
 } from '../src/board';
+import type { GridBlock } from '../src/board';
 
 function values(count: number): number[] {
   return Array.from({ length: count }, (_, index) => index + 1);
@@ -26,6 +31,9 @@ describe('board geometry', () => {
     expect(BOARD_PATTERNS).toEqual(['grid', 'irregular', 'circle']);
     expect(ROTATION_SPEEDS).toEqual(['off', 'slow', 'medium', 'fast']);
     expect(CIRCLE_ROTATION_MODES).toEqual(['off', 'same', 'reverse']);
+    expect(ROTATION_MODES).toEqual(['off', 'whole', 'same', 'reverse']);
+    expect(SPLIT_MERGE_LEVELS).toEqual(['off', 'low', 'medium', 'high']);
+    expect(SPLIT_MERGE_TRIGGER_EVERY).toEqual({ low: 10, medium: 8, high: 5 });
     expect(ROTATION_DEGREES_PER_SECOND.off).toBe(0);
     expect(ROTATION_DEGREES_PER_SECOND.fast).toBeGreaterThan(ROTATION_DEGREES_PER_SECOND.medium);
     expect(ROTATION_DEGREES_PER_SECOND.medium).toBeGreaterThan(ROTATION_DEGREES_PER_SECOND.slow);
@@ -150,6 +158,64 @@ describe('board geometry', () => {
   it('returns an empty layout for empty values', () => {
     for (const pattern of BOARD_PATTERNS) {
       expect(generateBoardLayout(pattern, [], 1)).toEqual({ pattern, cells: [] });
+    }
+  });
+
+  it('tiles grid boards with orthogonal blocks while keeping the block count stable', () => {
+    for (const size of [3, 5, 7]) {
+      const total = size * size;
+      const expectedBlocks = Math.ceil(total / 2);
+      for (const level of SPLIT_MERGE_LEVELS) {
+        for (let seed = 1; seed <= 8; seed += 1) {
+          const blocks = generateGridBlocks(size, level, seed);
+          expect(blocks).not.toBeNull();
+          const tiled = blocks as GridBlock[];
+          expect(tiled).toHaveLength(level === 'off' ? total : expectedBlocks);
+          const covered = tiled.flatMap((block) => block.cells).sort((a, b) => a - b);
+          expect(covered).toEqual(Array.from({ length: total }, (_, index) => index));
+          for (const block of tiled) {
+            expect([1, 2]).toContain(block.rows);
+            expect([1, 2]).toContain(block.cols);
+            expect(block.rows * block.cols).toBe(block.cells.length);
+            for (const cell of block.cells) {
+              const row = Math.floor(cell / size);
+              const col = cell % size;
+              expect(row).toBeGreaterThanOrEqual(block.row);
+              expect(row).toBeLessThan(block.row + block.rows);
+              expect(col).toBeGreaterThanOrEqual(block.col);
+              expect(col).toBeLessThan(block.col + block.cols);
+            }
+          }
+        }
+      }
+      expect(
+        generateGridBlocks(size, 'off', 1)?.every((block) => block.rows === 1 && block.cols === 1),
+      ).toBe(true);
+    }
+  });
+
+  it('preserves the block containing the clicked cell during reorganisation', () => {
+    for (const size of [3, 5, 7]) {
+      const pinIndex = Math.floor((size * size) / 2);
+      for (const level of ['low', 'medium', 'high'] as const) {
+        const previous = generateGridBlocks(size, level, 11);
+        expect(previous).not.toBeNull();
+        const pinned = previous!.find((block) => block.cells.includes(pinIndex));
+        expect(pinned).toBeDefined();
+        let preserved = false;
+        for (let seed = 12; seed < 30 && !preserved; seed += 1) {
+          const next = generateGridBlocks(size, level, seed, previous, pinIndex);
+          if (next === null) continue;
+          expect(next).toHaveLength(Math.ceil((size * size) / 2));
+          expect(next.flatMap((block) => block.cells).sort((a, b) => a - b)).toEqual(
+            Array.from({ length: size * size }, (_, index) => index),
+          );
+          const kept = next.find((block) => block.cells.includes(pinIndex));
+          expect(kept).toEqual(pinned);
+          preserved = true;
+        }
+        expect(preserved).toBe(true);
+      }
     }
   });
 });

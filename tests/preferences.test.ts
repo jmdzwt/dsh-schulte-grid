@@ -6,6 +6,7 @@ import {
   applyInterferencePreset,
   loadPreferences,
   matchInterferenceLevel,
+  normalizePreferencesForPattern,
   savePreferences,
 } from '../src/preferences';
 import type { Preferences } from '../src/preferences';
@@ -47,12 +48,14 @@ describe('gameplay preferences', () => {
     expect(loadPreferences(storage)).toEqual(DEFAULT_PREFERENCES);
     expect(DEFAULT_PREFERENCES.showNextHint).toBe(false);
     expect(DEFAULT_PREFERENCES.dimClicked).toBe(false);
-    expect(DEFAULT_PREFERENCES.rotationMode).toBe('same');
+    expect(DEFAULT_PREFERENCES.rotationMode).toBe('off');
+    expect(DEFAULT_PREFERENCES.splitMergeLevel).toBe('off');
     const preferences: Preferences = {
       pattern: 'circle',
       colorInterference: true,
       rotationSpeed: 'fast',
       rotationMode: 'reverse',
+      splitMergeLevel: 'off',
       reduceMotion: false,
       showNextHint: true,
       dimClicked: true,
@@ -80,9 +83,9 @@ describe('gameplay preferences', () => {
     );
     expect(loadPreferences(storage)).toEqual({
       ...DEFAULT_PREFERENCES,
-      rotationSpeed: 'fast',
       reduceMotion: true,
-      rotationMode: 'same',
+      rotationMode: 'off',
+      rotationSpeed: 'off',
     });
   });
 
@@ -101,7 +104,6 @@ describe('gameplay preferences', () => {
       ...DEFAULT_PREFERENCES,
       pattern: 'circle',
       colorInterference: true,
-      rotationSpeed: 'fast',
     });
 
     storage.setItem(PREFERENCES_KEY, JSON.stringify({ showNextHint: 'yes', dimClicked: 1 }));
@@ -117,41 +119,83 @@ describe('gameplay preferences', () => {
     expect(savePreferences(storage, DEFAULT_PREFERENCES)).toBe(false);
   });
 
-  it('applies one-click interference presets with high = irregular + color + rotation', () => {
-    expect(INTERFERENCE_PRESETS.high).toEqual({
-      pattern: 'irregular',
+  it('applies shape-aware one-click interference presets without changing the board pattern', () => {
+    expect(INTERFERENCE_PRESETS.grid.high).toMatchObject({
       colorInterference: true,
-      rotationSpeed: 'medium',
+      rotationMode: 'off',
+      rotationSpeed: 'off',
+      splitMergeLevel: 'high',
     });
-    const base: Preferences = { ...DEFAULT_PREFERENCES, reduceMotion: true };
-    expect(applyInterferencePreset(base, 'none')).toEqual(base);
-    expect(applyInterferencePreset(base, 'low')).toMatchObject({
+    expect(INTERFERENCE_PRESETS.irregular.high).toMatchObject({
+      colorInterference: true,
+      rotationMode: 'whole',
+      rotationSpeed: 'fast',
+      splitMergeLevel: 'off',
+    });
+    expect(INTERFERENCE_PRESETS.circle.high).toMatchObject({
+      colorInterference: true,
+      rotationMode: 'reverse',
+      rotationSpeed: 'fast',
+      splitMergeLevel: 'off',
+    });
+
+    const gridBase: Preferences = {
+      ...DEFAULT_PREFERENCES,
+      pattern: 'grid',
+      splitMergeLevel: 'medium',
+      reduceMotion: true,
+    };
+    expect(applyInterferencePreset(gridBase, 'none')).toMatchObject({
+      pattern: 'grid',
+      colorInterference: false,
+      splitMergeLevel: 'off',
+    });
+    expect(applyInterferencePreset(gridBase, 'high')).toMatchObject({
       pattern: 'grid',
       colorInterference: true,
+      rotationMode: 'off',
       rotationSpeed: 'off',
+      splitMergeLevel: 'high',
       reduceMotion: true,
     });
-    expect(applyInterferencePreset(base, 'medium')).toMatchObject({
+
+    const circleBase: Preferences = { ...DEFAULT_PREFERENCES, pattern: 'circle' };
+    expect(applyInterferencePreset(circleBase, 'medium')).toMatchObject({
+      pattern: 'circle',
+      colorInterference: true,
+      rotationMode: 'same',
+      rotationSpeed: 'slow',
+      splitMergeLevel: 'off',
+    });
+    expect(applyInterferencePreset(circleBase, 'high')).toMatchObject({
+      pattern: 'circle',
+      colorInterference: true,
+      rotationMode: 'reverse',
+      rotationSpeed: 'fast',
+    });
+
+    const irregularBase: Preferences = { ...DEFAULT_PREFERENCES, pattern: 'irregular' };
+    expect(applyInterferencePreset(irregularBase, 'high')).toMatchObject({
       pattern: 'irregular',
       colorInterference: true,
-      rotationSpeed: 'off',
+      rotationMode: 'whole',
+      rotationSpeed: 'fast',
+      splitMergeLevel: 'off',
     });
-    expect(applyInterferencePreset(base, 'high')).toMatchObject({
-      pattern: 'irregular',
-      colorInterference: true,
-      rotationSpeed: 'medium',
-      reduceMotion: true,
-    });
-    expect(matchInterferenceLevel(applyInterferencePreset(base, 'high'))).toBe('high');
+
+    expect(matchInterferenceLevel(applyInterferencePreset(gridBase, 'high'))).toBe('high');
+    expect(matchInterferenceLevel(applyInterferencePreset(circleBase, 'high'))).toBe('high');
+    expect(matchInterferenceLevel(applyInterferencePreset(irregularBase, 'high'))).toBe('high');
     expect(matchInterferenceLevel(DEFAULT_PREFERENCES)).toBe('none');
   });
 
-  it('keeps color, shape and rotation independent and reports custom combinations', () => {
+  it('keeps applicable controls independent and reports custom combinations per shape', () => {
     const custom: Preferences = {
       ...DEFAULT_PREFERENCES,
       pattern: 'circle',
       colorInterference: true,
-      rotationSpeed: 'slow',
+      rotationMode: 'same',
+      rotationSpeed: 'fast',
     };
     expect(matchInterferenceLevel(custom)).toBeNull();
     expect(
@@ -160,13 +204,79 @@ describe('gameplay preferences', () => {
         pattern: 'circle',
         colorInterference: true,
       }),
-    ).toBeNull();
+    ).toBe('low');
     expect(
       matchInterferenceLevel({
         ...DEFAULT_PREFERENCES,
         pattern: 'irregular',
         colorInterference: false,
+        rotationMode: 'whole',
+        rotationSpeed: 'slow',
       }),
     ).toBeNull();
+    expect(
+      matchInterferenceLevel({
+        ...DEFAULT_PREFERENCES,
+        pattern: 'grid',
+        colorInterference: true,
+        splitMergeLevel: 'medium',
+      }),
+    ).toBe('medium');
+    expect(
+      matchInterferenceLevel({
+        ...DEFAULT_PREFERENCES,
+        pattern: 'grid',
+        colorInterference: true,
+        splitMergeLevel: 'low',
+      }),
+    ).toBeNull();
+  });
+
+  it('normalizes invalid hidden values when switching board shape', () => {
+    const circleReverse: Preferences = {
+      ...DEFAULT_PREFERENCES,
+      pattern: 'circle',
+      colorInterference: true,
+      rotationMode: 'reverse',
+      rotationSpeed: 'fast',
+    };
+    expect(normalizePreferencesForPattern(circleReverse, 'grid')).toMatchObject({
+      pattern: 'grid',
+      colorInterference: true,
+      rotationMode: 'off',
+      rotationSpeed: 'off',
+      splitMergeLevel: 'off',
+    });
+    expect(normalizePreferencesForPattern(circleReverse, 'irregular')).toMatchObject({
+      pattern: 'irregular',
+      rotationMode: 'whole',
+      rotationSpeed: 'fast',
+      splitMergeLevel: 'off',
+    });
+
+    const gridSplit: Preferences = {
+      ...DEFAULT_PREFERENCES,
+      pattern: 'grid',
+      colorInterference: true,
+      splitMergeLevel: 'high',
+    };
+    expect(normalizePreferencesForPattern(gridSplit, 'circle')).toMatchObject({
+      pattern: 'circle',
+      rotationMode: 'off',
+      rotationSpeed: 'off',
+      splitMergeLevel: 'off',
+    });
+    const irregularWhole: Preferences = {
+      ...DEFAULT_PREFERENCES,
+      pattern: 'irregular',
+      rotationMode: 'whole',
+      rotationSpeed: 'slow',
+    };
+    expect(normalizePreferencesForPattern(irregularWhole, 'circle')).toMatchObject({
+      pattern: 'circle',
+      rotationMode: 'same',
+      rotationSpeed: 'slow',
+      splitMergeLevel: 'off',
+    });
   });
 });

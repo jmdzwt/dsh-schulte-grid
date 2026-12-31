@@ -837,56 +837,133 @@ describe('Schulte grid sidebar UI', () => {
     });
   }
 
-  it('applies interference presets, supports independent controls and persists preferences', () => {
+  it('shows shape-specific settings, syncs presets, normalizes switches and persists preferences', () => {
     const storage = prepData({ difficulty: 5, prepSeconds: 0 });
     const originalData = savedData(storage);
     const ui = mountWith(storage);
     const { root } = ui;
     const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
     const colorCheckbox = q<HTMLInputElement>(root, 'input[aria-label="颜色干扰"]');
+    const rotationModeSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转模式"]');
     const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
+    const splitMergeSelect = q<HTMLSelectElement>(root, 'select[aria-label="分裂合并干扰"]');
+    const rotationModeField = rotationModeSelect.closest<HTMLElement>('.sg-field')!;
+    const rotationSpeedField = rotationSelect.closest<HTMLElement>('.sg-field')!;
+    const splitMergeField = splitMergeSelect.closest<HTMLElement>('.sg-field')!;
+    const customLabel = q<HTMLElement>(root, '.sg-interference__custom');
     const reduceCheckbox = q<HTMLInputElement>(
       root,
       'input[aria-label="减少动态效果（关闭旋转）"]',
     );
     const levelButton = (level: string): HTMLButtonElement =>
       q<HTMLButtonElement>(root, `.sg-seg__btn[data-level="${level}"]`);
+    const visibleRotationModes = (): string[] =>
+      Array.from(rotationModeSelect.options).map((option) => option.value);
 
     expect(levelButton('none').getAttribute('aria-pressed')).toBe('true');
+    expect(rotationModeField.hidden).toBe(true);
+    expect(rotationSpeedField.hidden).toBe(true);
+    expect(splitMergeField.hidden).toBe(false);
+    expect(rotationModeSelect.disabled).toBe(true);
+    expect(visibleRotationModes()).toEqual([]);
+    expect(splitMergeSelect.value).toBe('off');
+
     levelButton('high').click();
-    expect(patternSelect.value).toBe('irregular');
+    expect(patternSelect.value).toBe('grid');
     expect(colorCheckbox.checked).toBe(true);
-    expect(rotationSelect.value).toBe('medium');
-    expect(root.dataset.pattern).toBe('irregular');
-    expect(q(root, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
+    expect(splitMergeSelect.value).toBe('high');
+    expect(root.dataset.splitMergeLevel).toBe('high');
     expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
+    expect(customLabel.hidden).toBe(true);
 
     colorCheckbox.checked = false;
     colorCheckbox.dispatchEvent(new Event('change'));
-    expect(patternSelect.value).toBe('irregular');
-    expect(rotationSelect.value).toBe('medium');
-    expect(
-      Array.from(root.querySelectorAll<HTMLButtonElement>('.sg-seg__btn')).some(
-        (button) => button.getAttribute('aria-pressed') === 'true',
-      ),
-    ).toBe(false);
+    expect(splitMergeSelect.value).toBe('high');
+    expect(customLabel.hidden).toBe(false);
+    splitMergeSelect.value = 'off';
+    splitMergeSelect.dispatchEvent(new Event('change'));
+    expect(levelButton('none').getAttribute('aria-pressed')).toBe('true');
+    colorCheckbox.checked = true;
+    colorCheckbox.dispatchEvent(new Event('change'));
+    expect(levelButton('low').getAttribute('aria-pressed')).toBe('true');
+    splitMergeSelect.value = 'low';
+    splitMergeSelect.dispatchEvent(new Event('change'));
+    expect(customLabel.hidden).toBe(false);
 
+    patternSelect.value = 'irregular';
+    patternSelect.dispatchEvent(new Event('change'));
+    expect(splitMergeField.hidden).toBe(true);
+    expect(splitMergeSelect.value).toBe('off');
+    expect(rotationModeField.hidden).toBe(false);
+    expect(visibleRotationModes()).toEqual(['off', 'whole']);
+    expect(rotationModeSelect.value).toBe('off');
+    expect(rotationSpeedField.hidden).toBe(true);
+    expect(levelButton('low').getAttribute('aria-pressed')).toBe('true');
+    rotationModeSelect.value = 'whole';
+    rotationModeSelect.dispatchEvent(new Event('change'));
+    expect(rotationSelect.value).toBe('slow');
+    expect(rotationSpeedField.hidden).toBe(false);
+    expect(levelButton('medium').getAttribute('aria-pressed')).toBe('true');
     rotationSelect.value = 'fast';
     rotationSelect.dispatchEvent(new Event('change'));
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
+    colorCheckbox.checked = false;
+    colorCheckbox.dispatchEvent(new Event('change'));
+    expect(customLabel.hidden).toBe(false);
+
+    patternSelect.value = 'circle';
+    patternSelect.dispatchEvent(new Event('change'));
+    expect(splitMergeField.hidden).toBe(true);
+    expect(visibleRotationModes()).toEqual(['off', 'same', 'reverse']);
+    expect(rotationModeSelect.value).toBe('same');
     expect(rotationSelect.value).toBe('fast');
+    rotationModeSelect.value = 'reverse';
+    rotationModeSelect.dispatchEvent(new Event('change'));
+    expect(customLabel.hidden).toBe(false);
+    rotationSelect.value = 'off';
+    rotationSelect.dispatchEvent(new Event('change'));
+    expect(rotationModeSelect.value).toBe('off');
+    expect(rotationSpeedField.hidden).toBe(true);
+    expect(levelButton('none').getAttribute('aria-pressed')).toBe('true');
+
+    colorCheckbox.checked = true;
+    colorCheckbox.dispatchEvent(new Event('change'));
+    rotationModeSelect.value = 'reverse';
+    rotationModeSelect.dispatchEvent(new Event('change'));
+    rotationSelect.value = 'fast';
+    rotationSelect.dispatchEvent(new Event('change'));
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
     reduceCheckbox.checked = true;
     reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.reduceMotion).toBe('true');
+    expect(rotationModeSelect.disabled).toBe(true);
+    expect(rotationModeSelect.value).toBe('off');
     expect(rotationSelect.disabled).toBe(true);
     expect(rotationSelect.value).toBe('off');
-    expect(root.dataset.reduceMotion).toBe('true');
+    expect(rotationSpeedField.hidden).toBe(true);
+    expect(levelButton('low').getAttribute('aria-pressed')).toBe('true');
+    expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null')).toMatchObject({
+      pattern: 'circle',
+      colorInterference: true,
+      rotationMode: 'reverse',
+      rotationSpeed: 'fast',
+      splitMergeLevel: 'off',
+      reduceMotion: true,
+    });
+    reduceCheckbox.checked = false;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(rotationModeSelect.value).toBe('reverse');
+    expect(rotationSelect.value).toBe('fast');
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
 
     const savedPreferences = JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null') as Preferences;
     expect(savedPreferences).toEqual({
-      pattern: 'irregular',
-      colorInterference: false,
+      pattern: 'circle',
+      colorInterference: true,
       rotationSpeed: 'fast',
-      rotationMode: 'same',
-      reduceMotion: true,
+      rotationMode: 'reverse',
+      splitMergeLevel: 'off',
+      reduceMotion: false,
       showNextHint: false,
       dimClicked: false,
     });
@@ -896,12 +973,10 @@ describe('Schulte grid sidebar UI', () => {
     ui.container.remove();
     const remounted = mountWith(storage);
     const root2 = remounted.root;
-    expect(q<HTMLSelectElement>(root2, 'select[aria-label="盘面模式"]').value).toBe('irregular');
-    expect(q<HTMLSelectElement>(root2, 'select[aria-label="旋转速度"]').value).toBe('off');
-    expect(q<HTMLInputElement>(root2, 'input[aria-label="减少动态效果（关闭旋转）"]').checked).toBe(
-      true,
-    );
-    expect(q(root2, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
+    expect(q<HTMLSelectElement>(root2, 'select[aria-label="盘面模式"]').value).toBe('circle');
+    expect(q<HTMLSelectElement>(root2, 'select[aria-label="旋转模式"]').value).toBe('reverse');
+    expect(q<HTMLSelectElement>(root2, 'select[aria-label="旋转速度"]').value).toBe('fast');
+    expect(q(root2, '.sg-board').classList.contains('sg-board--circle')).toBe(true);
   });
 
   it('keeps training aids off by default, gives transient feedback, and persists opt-in settings', () => {
@@ -1172,6 +1247,129 @@ describe('Schulte grid sidebar UI', () => {
     expect(dashboard.scrollTop).toBe(0);
   });
 
+  it('reorganises grid blocks on the selected click cadence while pinning the clicked block', () => {
+    const storage = prepData({ difficulty: 5, prepSeconds: 0 });
+    storage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({
+        pattern: 'grid',
+        colorInterference: true,
+        rotationSpeed: 'off',
+        rotationMode: 'off',
+        splitMergeLevel: 'high',
+        reduceMotion: false,
+        showNextHint: false,
+        dimClicked: false,
+      }),
+    );
+    const ui = mountWith(storage);
+    const { root } = ui;
+    const blockShapes = (): string[] =>
+      Array.from(root.querySelectorAll<HTMLElement>('.sg-block')).map(
+        (block) => `${block.style.gridColumn}|${block.style.gridRow}`,
+      );
+    const cellsInBlock = (value: number): string => {
+      const blockIndex = cell(root, value).dataset.blockIndex;
+      expect(blockIndex).toBeDefined();
+      return Array.from(root.querySelectorAll<HTMLButtonElement>('button.sg-cell'))
+        .filter((button) => button.dataset.blockIndex === blockIndex)
+        .map((button) => button.dataset.value)
+        .sort((a, b) => Number(a) - Number(b))
+        .join(',');
+    };
+
+    expect(root.querySelectorAll('button.sg-cell')).toHaveLength(25);
+    expect(root.querySelectorAll('.sg-block')).toHaveLength(13);
+    expect(root.querySelectorAll('.sg-block[data-tint]')).toHaveLength(13);
+    expect(root.querySelector('.sg-board')?.classList.contains('sg-board--split-merge')).toBe(true);
+
+    actions(root).primary.click();
+    const initialShapes = blockShapes();
+    const pinnedCells = cellsInBlock(5);
+    for (let value = 1; value <= 4; value += 1) cell(root, value).click();
+    expect(blockShapes()).toEqual(initialShapes);
+
+    const firstBlockBefore = root.querySelector('.sg-block');
+    cell(root, 5).click();
+    expect(root.querySelectorAll('.sg-block')).toHaveLength(13);
+    expect(root.querySelector('.sg-block')).not.toBe(firstBlockBefore);
+    expect(root.querySelectorAll('.sg-block--stable')).toHaveLength(1);
+    expect(cellsInBlock(5)).toBe(pinnedCells);
+
+    const afterFive = blockShapes();
+    expect(afterFive).not.toEqual(initialShapes);
+    expect(root.querySelector('.sg-block--stable')?.getAttribute('data-block-index')).toBe(
+      cell(root, 5).dataset.blockIndex,
+    );
+    cell(root, 6).click();
+    expect(blockShapes()).toEqual(afterFive);
+    actions(root).primary.click();
+    expect(root.dataset.phase).toBe('paused');
+    expect(blockShapes()).toEqual(afterFive);
+    actions(root).primary.click();
+    expect(blockShapes()).toEqual(afterFive);
+
+    actions(root).end.click();
+    expect(root.dataset.phase).toBe('idle');
+    expect(root.querySelectorAll('.sg-block')).toHaveLength(13);
+    expect(root.querySelectorAll('.sg-block--stable')).toHaveLength(0);
+    expect(root.querySelectorAll('button.sg-cell')).toHaveLength(25);
+    ui.unmount();
+    ui.container.remove();
+  });
+
+  it('forces split/merge off while reduced motion is active and restores it when unchecked', () => {
+    const storage = prepData({ difficulty: 5, prepSeconds: 0 });
+    storage.setItem(
+      PREFERENCES_KEY,
+      JSON.stringify({
+        pattern: 'grid',
+        colorInterference: true,
+        rotationSpeed: 'off',
+        rotationMode: 'off',
+        splitMergeLevel: 'high',
+        reduceMotion: false,
+        showNextHint: false,
+        dimClicked: false,
+      }),
+    );
+    const { root } = mountWith(storage);
+    const splitMergeSelect = q<HTMLSelectElement>(root, 'select[aria-label="分裂合并干扰"]');
+    const reduceCheckbox = q<HTMLInputElement>(
+      root,
+      'input[aria-label="减少动态效果（关闭旋转）"]',
+    );
+    const levelButton = (level: string): HTMLButtonElement =>
+      q<HTMLButtonElement>(root, `.sg-seg__btn[data-level="${level}"]`);
+    expect(root.querySelectorAll('.sg-block')).toHaveLength(13);
+    expect(splitMergeSelect.value).toBe('high');
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
+
+    reduceCheckbox.checked = true;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.reduceMotion).toBe('true');
+    expect(root.querySelectorAll('.sg-block')).toHaveLength(0);
+    expect(root.querySelector('.sg-board')?.classList.contains('sg-board--split-merge')).toBe(
+      false,
+    );
+    expect(splitMergeSelect.disabled).toBe(true);
+    expect(splitMergeSelect.value).toBe('off');
+    expect(root.dataset.splitMergeLevel).toBe('off');
+    expect(levelButton('low').getAttribute('aria-pressed')).toBe('true');
+    expect(JSON.parse(storage.getItem(PREFERENCES_KEY) ?? 'null')).toMatchObject({
+      splitMergeLevel: 'high',
+      reduceMotion: true,
+    });
+
+    reduceCheckbox.checked = false;
+    reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.reduceMotion).toBe('false');
+    expect(root.querySelectorAll('.sg-block')).toHaveLength(13);
+    expect(splitMergeSelect.disabled).toBe(false);
+    expect(splitMergeSelect.value).toBe('high');
+    expect(levelButton('high').getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('rotates the board with requestAnimationFrame and keeps clicks accurate', () => {
     const frames: FrameRequestCallback[] = [];
     const originalRaf = window.requestAnimationFrame;
@@ -1193,6 +1391,9 @@ describe('Schulte grid sidebar UI', () => {
       const storage = prepData({ difficulty: 3, prepSeconds: 0 });
       const ui = mountWith(storage);
       const { root } = ui;
+      const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+      patternSelect.value = 'irregular';
+      patternSelect.dispatchEvent(new Event('change'));
       const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
       rotationSelect.value = 'slow';
       rotationSelect.dispatchEvent(new Event('change'));
@@ -1230,15 +1431,20 @@ describe('Schulte grid sidebar UI', () => {
   it('disables rotation when reduced motion is on', () => {
     const storage = prepData({ difficulty: 3, prepSeconds: 0 });
     const { root } = mountWith(storage);
+    const patternSelect = q<HTMLSelectElement>(root, 'select[aria-label="盘面模式"]');
+    patternSelect.value = 'irregular';
+    patternSelect.dispatchEvent(new Event('change'));
     const rotationSelect = q<HTMLSelectElement>(root, 'select[aria-label="旋转速度"]');
     rotationSelect.value = 'fast';
     rotationSelect.dispatchEvent(new Event('change'));
+    expect(root.dataset.rotationMode).toBe('whole');
     const reduceCheckbox = q<HTMLInputElement>(
       root,
       'input[aria-label="减少动态效果（关闭旋转）"]',
     );
     reduceCheckbox.checked = true;
     reduceCheckbox.dispatchEvent(new Event('change'));
+    expect(root.dataset.rotationMode).toBe('off');
     actions(root).primary.click();
     cell(root, 1).click();
     cell(root, 2).click();
@@ -1381,7 +1587,7 @@ describe('Schulte grid sidebar UI', () => {
       patternSelect.value = 'circle';
       patternSelect.dispatchEvent(new Event('change'));
       expect(rotationModeSelect.disabled).toBe(false);
-      expect(rotationModeSelect.value).toBe('same');
+      expect(rotationModeSelect.value).toBe('off');
       expect(rotationSelect.value).toBe('off');
 
       rotationModeSelect.value = 'reverse';
@@ -1514,7 +1720,8 @@ describe('Schulte grid sidebar UI', () => {
 
       patternSelect.value = 'irregular';
       patternSelect.dispatchEvent(new Event('change'));
-      expect(rotationModeSelect.disabled).toBe(true);
+      expect(rotationModeSelect.disabled).toBe(false);
+      expect(rotationModeSelect.value).toBe('whole');
       expect(q(root, '.sg-board').classList.contains('sg-board--irregular')).toBe(true);
     } finally {
       Object.defineProperty(window, 'requestAnimationFrame', {

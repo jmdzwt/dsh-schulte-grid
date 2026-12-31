@@ -36,6 +36,7 @@
   line-height: 1.5;
   text-align: left;
   container-type: inline-size;
+  container-name: sg-root;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -2343,4 +2344,144 @@
 
 .sg-board--circle .sg-ring .sg-cell {
   pointer-events: auto;
+}
+
+/* Grid split/merge interference: stable block count, orthogonal visual blocks. */
+.sg-board--grid .sg-cell {
+  z-index: 1;
+}
+
+.sg-grid-blocks {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--sg-cols, 5), minmax(0, 1fr));
+  grid-template-rows: repeat(var(--sg-cols, 5), minmax(0, 1fr));
+  gap: inherit;
+  pointer-events: none;
+}
+
+.sg-block {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--sg-tile-border);
+  border-radius: 10px;
+  background: var(--sg-tile);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transform-origin: center center;
+  animation: sg-block-in 190ms ease-out both;
+  overflow: hidden;
+  will-change: transform, opacity;
+}
+
+.sg-block[data-tint='0'] {
+  background: #f7f9fc;
+}
+
+.sg-block[data-tint='1'] {
+  background: #e8f2fc;
+}
+
+.sg-block[data-tint='2'] {
+  background: #eaf6ef;
+}
+
+.sg-block[data-tint='3'] {
+  background: #f1eefb;
+}
+
+.sg-block[data-tint='4'] {
+  background: #faf4e8;
+}
+
+.sg-block[data-tint='5'] {
+  background: #edf4f8;
+}
+
+.sg-block--stable {
+  animation: none;
+}
+
+.sg-board--grid.sg-board--split-merge .sg-cell {
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sg-board--grid.sg-board--split-merge .sg-cell:hover:not(:disabled) {
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(29, 95, 201, 0.28);
+}
+
+.sg-board--grid.sg-board--split-merge .sg-cell.sg-cell--done {
+  background: rgba(8, 17, 31, 0.38);
+  color: #e2ecf9;
+  opacity: 0.72;
+}
+
+.schulte-grid[data-phase='paused'] .sg-block {
+  animation-play-state: paused;
+}
+
+.schulte-grid[data-reduce-motion='true'] .sg-block {
+  animation: none;
+}
+
+@keyframes sg-block-in {
+  0% {
+    opacity: 0.42;
+    transform: scale(0.92);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Floating settings: keep everything inside a bounded internal scroller. */
+.sg-more__body {
+  top: calc(100% + 116px);
+  max-height: min(480px, max(180px, calc(100vh - 532px)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* In the single-column/tablet layout, expand settings in flow instead of
+   covering the HUD or the start button. */
+@container sg-root (max-width: 827px) {
+  .sg-more[open] {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .sg-more[open] > summary {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .sg-more__body {
+    position: static;
+    width: auto;
+    margin-top: 8px;
+    max-height: min(55vh, 420px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-shadow: none;
+  }
+}
+
+.sg-interference__custom {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border: 1px solid var(--sg-border-strong);
+  border-radius: 999px;
+  color: var(--sg-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }

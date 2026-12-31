@@ -1,18 +1,29 @@
 import styles from './styles.css';
 import {
   BOARD_PATTERNS,
-  CIRCLE_ROTATION_MODES,
   INTERFERENCE_LEVELS,
   ROTATION_DEGREES_PER_SECOND,
+  ROTATION_MODES,
   ROTATION_SPEEDS,
+  SPLIT_MERGE_LEVELS,
+  SPLIT_MERGE_TRIGGER_EVERY,
   generateBoardLayout,
+  generateGridBlocks,
 } from './board';
-import type { BoardPattern, CircleRotationMode, InterferenceLevel, RotationSpeed } from './board';
+import type {
+  BoardPattern,
+  GridBlock,
+  InterferenceLevel,
+  RotationMode,
+  RotationSpeed,
+  SplitMergeLevel,
+} from './board';
 import {
   PREFERENCES_KEY,
   applyInterferencePreset,
   loadPreferences,
   matchInterferenceLevel,
+  normalizePreferencesForPattern,
   savePreferences,
 } from './preferences';
 import type { Preferences } from './preferences';
@@ -320,6 +331,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     interferenceSegEl.append(button);
   }
   interferenceGroupEl.append(interferenceSegEl);
+  const interferenceCustomEl = createEl('span', 'sg-interference__custom', '自定义');
+  interferenceCustomEl.hidden = true;
+  interferenceGroupEl.append(interferenceCustomEl);
 
   const colorLabel = createEl('label', 'sg-check');
   const colorCheckbox = createEl('input');
@@ -342,16 +356,12 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const rotationModeField = field('旋转模式');
   const rotationModeSelect = createEl('select', 'sg-select');
   rotationModeSelect.setAttribute('aria-label', '旋转模式');
-  const rotationModeOptions: Array<[CircleRotationMode, string]> = [
-    ['off', '关闭'],
-    ['same', '同向旋转'],
-    ['reverse', '内外反向旋转'],
-  ];
-  for (const [value, label] of rotationModeOptions) {
-    const option = createEl('option', undefined, label);
-    option.value = value;
-    rotationModeSelect.append(option);
-  }
+  const rotationModeLabels: Record<RotationMode, string> = {
+    off: '关闭',
+    whole: '整体旋转',
+    same: '同向旋转',
+    reverse: '内外反向旋转',
+  };
   rotationModeField.wrapper.append(rotationModeSelect);
 
   const rotationField = field('旋转速度');
@@ -370,6 +380,22 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   }
   rotationField.wrapper.append(rotationSelect);
 
+  const splitMergeField = field('分裂合并干扰');
+  const splitMergeSelect = createEl('select', 'sg-select');
+  splitMergeSelect.setAttribute('aria-label', '分裂合并干扰');
+  const splitMergeOptions: Array<[SplitMergeLevel, string]> = [
+    ['off', '关闭'],
+    ['low', `低 · 每 ${SPLIT_MERGE_TRIGGER_EVERY.low} 个数字`],
+    ['medium', `中 · 每 ${SPLIT_MERGE_TRIGGER_EVERY.medium} 个数字`],
+    ['high', `高 · 每 ${SPLIT_MERGE_TRIGGER_EVERY.high} 个数字`],
+  ];
+  for (const [value, label] of splitMergeOptions) {
+    const option = createEl('option', undefined, label);
+    option.value = value;
+    splitMergeSelect.append(option);
+  }
+  splitMergeField.wrapper.append(splitMergeSelect);
+
   const reduceLabel = createEl('label', 'sg-check');
   const reduceMotionCheckbox = createEl('input');
   reduceMotionCheckbox.type = 'checkbox';
@@ -378,7 +404,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   const preferenceNoteEl = createEl(
     'p',
     'sg-note',
-    '训练中会锁定玩法设置。颜色、盘面与旋转可独立调整；开启“减少动态效果”后关闭自转和抖动。旋转模式仅对圆盘生效，“内外反向旋转”让相邻圆环反向转动。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
+    '训练中会锁定玩法设置。基础网格使用分裂合并干扰，不规则盘与圆盘使用旋转干扰；切换盘面会自动纠正不适用设置。开启“减少动态效果”后会停用旋转、分裂合并和抖动，取消后恢复原设置。下一个数字提示与已点击置灰默认关闭，重置本局或清空历史数据不会重置这些设置。',
   );
   moreContentEl.append(
     durationField.wrapper,
@@ -390,6 +416,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     dimClickedLabel,
     rotationModeField.wrapper,
     rotationField.wrapper,
+    splitMergeField.wrapper,
     reduceLabel,
     preferenceNoteEl,
   );
@@ -620,6 +647,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
   let lastResultIsNewBest = false;
   let cellButtons: HTMLButtonElement[] = [];
   let ringEls: HTMLDivElement[] = [];
+  let gridBlockLayer: HTMLDivElement | null = null;
+  let gridBlocks: GridBlock[] = [];
+  let renderedGridBlocksKey = '';
   let renderedGridSignature = '';
   let renderedOverlaySignature = '';
   const wrongTimers = new Map<number, number>();
@@ -646,27 +676,44 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     }
   }
 
-  function rotationSpeed(): RotationSpeed {
-    return reducedMotionActive() ? 'off' : preferences.rotationSpeed;
+  function effectiveRotationMode(): RotationMode {
+    if (reducedMotionActive() || preferences.pattern === 'grid') return 'off';
+    if (preferences.rotationMode === 'off' || preferences.rotationSpeed === 'off') return 'off';
+    if (preferences.pattern === 'irregular') {
+      return 'whole';
+    }
+    return preferences.rotationMode === 'reverse' ? 'reverse' : 'same';
+  }
+
+  function effectiveRotationSpeed(): RotationSpeed {
+    if (reducedMotionActive() || effectiveRotationMode() === 'off') return 'off';
+    return preferences.rotationSpeed;
   }
 
   function rotationMotionEnabled(): boolean {
-    if (rotationSpeed() === 'off') return false;
-    // The new ring mode (including "off") only governs circular boards. Other
-    // shapes keep their existing whole-board rotation interference.
-    return preferences.pattern !== 'circle' || preferences.rotationMode !== 'off';
+    return effectiveRotationMode() !== 'off' && effectiveRotationSpeed() !== 'off';
+  }
+
+  function effectiveSplitMergeLevel(): SplitMergeLevel {
+    if (reducedMotionActive() || preferences.pattern !== 'grid') return 'off';
+    return preferences.splitMergeLevel;
   }
 
   function applyBoardRotation(): void {
     if (preferences.pattern === 'circle') {
       boardEl.style.transform = '';
+      const mode = effectiveRotationMode();
       for (const group of ringEls) {
         const ring = Number(group.dataset.ring);
         const direction =
-          ring <= 0 ? 0 : preferences.rotationMode === 'reverse' ? (ring % 2 === 1 ? 1 : -1) : 1;
+          ring <= 0 || mode === 'off' ? 0 : mode === 'reverse' ? (ring % 2 === 1 ? 1 : -1) : 1;
         const angle = rotationDeg * direction;
         group.style.transform = `rotate(${angle.toFixed(2)}deg)`;
       }
+      return;
+    }
+    if (preferences.pattern !== 'irregular' || effectiveRotationMode() !== 'whole') {
+      boardEl.style.transform = '';
       return;
     }
     if (Math.abs(rotationDeg) < 0.01) {
@@ -699,7 +746,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     lastFrameAt = now;
     let changed = false;
     if (dt > 0 && state.phase === 'running') {
-      const degreesPerSecond = ROTATION_DEGREES_PER_SECOND[rotationSpeed()];
+      const degreesPerSecond = ROTATION_DEGREES_PER_SECOND[effectiveRotationSpeed()];
       if (degreesPerSecond > 0) {
         rotationDeg += (degreesPerSecond * dt) / 1000;
         changed = true;
@@ -745,6 +792,71 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       rotationDeg += delta;
       applyBoardRotation();
     }
+  }
+
+  function gridSeed(level: SplitMergeLevel, grid: readonly number[], salt: number): number {
+    const text = `${level}:${grid.join(',')}:${salt}`;
+    let hash = 2166136261;
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0 || 1;
+  }
+
+  function gridBlocksKey(level: SplitMergeLevel, difficulty: number): string {
+    return `${difficulty}:${level}:${state.grid.join(',')}`;
+  }
+
+  function applyGridBlocks(stableCellsKey = ''): void {
+    const level = effectiveSplitMergeLevel();
+    const active = preferences.pattern === 'grid' && level !== 'off' && gridBlocks.length > 0;
+    boardEl.classList.toggle('sg-board--split-merge', active);
+    if (gridBlockLayer !== null) gridBlockLayer.replaceChildren();
+    if (!active || gridBlockLayer === null) {
+      for (const button of cellButtons) delete button.dataset.blockIndex;
+      return;
+    }
+    const cellToBlock = new Map<number, number>();
+    for (const [blockIndex, block] of gridBlocks.entries()) {
+      const blockEl = createEl('div', 'sg-block');
+      blockEl.dataset.blockIndex = String(blockIndex);
+      if (stableCellsKey !== '' && block.cells.join('-') === stableCellsKey) {
+        blockEl.classList.add('sg-block--stable');
+      }
+      blockEl.style.gridColumn = `${block.col + 1} / span ${block.cols}`;
+      blockEl.style.gridRow = `${block.row + 1} / span ${block.rows}`;
+      if (preferences.colorInterference) {
+        const firstCell = block.cells[0];
+        const representative = firstCell === undefined ? 0 : (state.grid[firstCell] ?? 0);
+        blockEl.dataset.tint = String(representative % cellTints.length);
+      }
+      gridBlockLayer.append(blockEl);
+      for (const cell of block.cells) cellToBlock.set(cell, blockIndex);
+    }
+    for (const [cellIndex, button] of cellButtons.entries()) {
+      const blockIndex = cellToBlock.get(cellIndex);
+      if (blockIndex === undefined) delete button.dataset.blockIndex;
+      else button.dataset.blockIndex = String(blockIndex);
+    }
+  }
+
+  function reorganizeGridBlocks(clickedValue: number, next: typeof state): void {
+    const level = effectiveSplitMergeLevel();
+    if (level === 'off' || gridBlocks.length === 0) return;
+    const pinIndex = next.grid.indexOf(clickedValue);
+    const pinnedBlock = gridBlocks.find((block) => block.cells.includes(pinIndex)) ?? null;
+    const salt = next.correctClicks * 131 + next.expected * 17 + clickedValue * 7;
+    const blocks = generateGridBlocks(
+      next.config.difficulty,
+      level,
+      gridSeed(level, next.grid, salt),
+      gridBlocks,
+      pinIndex >= 0 ? pinIndex : null,
+    );
+    if (blocks === null) return;
+    gridBlocks = blocks;
+    applyGridBlocks(pinnedBlock === null ? '' : pinnedBlock.cells.join('-'));
   }
 
   function todayKey(): string {
@@ -831,7 +943,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.reduceMotion = String(reducedMotionActive());
     root.dataset.showNextHint = String(preferences.showNextHint);
     root.dataset.dimClicked = String(preferences.dimClicked);
-    root.dataset.rotationMode = preferences.pattern === 'circle' ? preferences.rotationMode : '';
+    root.dataset.rotationMode = effectiveRotationMode();
+    root.dataset.splitMergeLevel = preferences.pattern === 'grid' ? effectiveSplitMergeLevel() : '';
 
     setText(metaDifficultyEl, `${config.difficulty}×${config.difficulty}`);
     setText(metaModeEl, config.mode === 'chrono' ? '正计时' : `倒计时 ${config.timedDuration} 秒`);
@@ -878,6 +991,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       hitTimers.clear();
       boardEl.textContent = '';
       ringEls = [];
+      gridBlockLayer = null;
+      gridBlocks = [];
+      renderedGridBlocksKey = '';
       boardEl.style.transform = '';
       boardEl.className = `sg-board sg-board--${preferences.pattern}`;
       boardEl.dataset.pattern = preferences.pattern;
@@ -895,6 +1011,11 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       );
       const layout = generateBoardLayout(preferences.pattern, state.grid);
       const buttons: HTMLButtonElement[] = [];
+      if (preferences.pattern === 'grid') {
+        gridBlockLayer = createEl('div', 'sg-grid-blocks');
+        gridBlockLayer.setAttribute('aria-hidden', 'true');
+        boardEl.append(gridBlockLayer);
+      }
       const ringGroups =
         preferences.pattern === 'circle' ? new Map<number, HTMLDivElement>() : null;
       for (const [cellIndex, cellLayout] of layout.cells.entries()) {
@@ -965,6 +1086,25 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       }
       cellButtons = buttons;
       applyBoardRotation();
+    }
+
+    if (preferences.pattern === 'grid') {
+      const level = effectiveSplitMergeLevel();
+      const key = gridBlocksKey(level, config.difficulty);
+      if (key !== renderedGridBlocksKey) {
+        renderedGridBlocksKey = key;
+        if (level === 'off') {
+          gridBlocks = [];
+        } else {
+          const generated = generateGridBlocks(
+            config.difficulty,
+            level,
+            gridSeed(level, state.grid, 0),
+          );
+          gridBlocks = generated ?? [];
+        }
+        applyGridBlocks();
+      }
     }
 
     const interactive = phase === 'running';
@@ -1135,6 +1275,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const config = state.config;
     const locked = isSettingsLocked();
     const motionReduced = reducedMotionActive();
+    const effectiveMode = effectiveRotationMode();
+    const effectiveSpeed = effectiveRotationSpeed();
+    const effectiveSplit = effectiveSplitMergeLevel();
     modeSelect.value = config.mode;
     difficultySelect.value = String(config.difficulty);
     durationSelect.value = String(config.timedDuration);
@@ -1145,8 +1288,31 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     nextHintCheckbox.checked = preferences.showNextHint;
     dimClickedCheckbox.checked = preferences.dimClicked;
     reduceMotionCheckbox.checked = preferences.reduceMotion;
-    rotationSelect.value = motionReduced ? 'off' : preferences.rotationSpeed;
-    rotationModeSelect.value = preferences.rotationMode;
+    const allowedRotationModes: readonly RotationMode[] =
+      preferences.pattern === 'grid'
+        ? []
+        : preferences.pattern === 'irregular'
+          ? ['off', 'whole']
+          : ['off', 'same', 'reverse'];
+    const renderedModes = Array.from(rotationModeSelect.options).map((option) => option.value);
+    if (
+      renderedModes.length !== allowedRotationModes.length ||
+      allowedRotationModes.some((mode, index) => renderedModes[index] !== mode)
+    ) {
+      rotationModeSelect.replaceChildren(
+        ...allowedRotationModes.map((mode) => {
+          const option = createEl('option', undefined, rotationModeLabels[mode]);
+          option.value = mode;
+          return option;
+        }),
+      );
+    }
+    rotationModeSelect.value = allowedRotationModes.length > 0 ? effectiveMode : '';
+    rotationSelect.value = effectiveSpeed;
+    splitMergeSelect.value = effectiveSplit;
+    rotationModeField.wrapper.hidden = preferences.pattern === 'grid';
+    rotationField.wrapper.hidden = preferences.pattern === 'grid' || effectiveMode === 'off';
+    splitMergeField.wrapper.hidden = preferences.pattern !== 'grid';
     modeSelect.disabled = locked;
     difficultySelect.disabled = locked;
     durationSelect.disabled = locked;
@@ -1155,15 +1321,20 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     colorCheckbox.disabled = locked;
     nextHintCheckbox.disabled = locked;
     dimClickedCheckbox.disabled = locked;
-    rotationModeSelect.disabled =
-      locked || preferences.reduceMotion || preferences.pattern !== 'circle';
-    rotationModeSelect.title = preferences.pattern === 'circle' ? '' : '仅圆盘模式生效';
-    rotationSelect.disabled =
-      locked ||
-      preferences.reduceMotion ||
-      (preferences.pattern === 'circle' && preferences.rotationMode === 'off');
+    rotationModeSelect.disabled = locked || motionReduced || preferences.pattern === 'grid';
+    rotationModeSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
+    rotationSelect.disabled = locked || motionReduced || effectiveMode === 'off';
+    rotationSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
+    splitMergeSelect.disabled = locked || motionReduced;
+    splitMergeSelect.title = motionReduced ? '减少动态效果已开启，取消后恢复原设置' : '';
     reduceMotionCheckbox.disabled = locked;
-    const matchedLevel = matchInterferenceLevel(preferences);
+    const matchedLevel = matchInterferenceLevel({
+      ...preferences,
+      rotationMode: effectiveMode,
+      rotationSpeed: effectiveSpeed,
+      splitMergeLevel: preferences.pattern === 'grid' ? effectiveSplit : 'off',
+    });
+    interferenceCustomEl.hidden = matchedLevel !== null;
     for (const button of interferenceButtons) {
       const pressed = matchedLevel !== null && button.dataset.level === matchedLevel;
       button.setAttribute('aria-pressed', String(pressed));
@@ -1175,7 +1346,8 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     root.dataset.reduceMotion = String(motionReduced);
     root.dataset.showNextHint = String(preferences.showNextHint);
     root.dataset.dimClicked = String(preferences.dimClicked);
-    root.dataset.rotationMode = preferences.pattern === 'circle' ? preferences.rotationMode : '';
+    root.dataset.rotationMode = effectiveMode;
+    root.dataset.splitMergeLevel = preferences.pattern === 'grid' ? effectiveSplit : '';
     if (!rotationMotionEnabled()) resetBoardRotation();
     goalSelect.value = String(data.settings.dailyGoal);
     makeupCheckbox.checked = data.settings.manualMakeupEnabled;
@@ -1483,7 +1655,18 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     if (correctClick) flashHit(value);
     if (correctClick && next.phase === 'running') {
       const roundCompleted = next.roundRecords.length > beforeRounds;
-      if (roundCompleted || value % 3 === 0) {
+      if (preferences.pattern === 'grid') {
+        const level = effectiveSplitMergeLevel();
+        const completedNumbers = next.expected - 1;
+        if (
+          !roundCompleted &&
+          level !== 'off' &&
+          completedNumbers > 0 &&
+          completedNumbers % SPLIT_MERGE_TRIGGER_EVERY[level] === 0
+        ) {
+          reorganizeGridBlocks(value, next);
+        }
+      } else if (rotationMotionEnabled() && (roundCompleted || value % 3 === 0)) {
         triggerStepRotation(roundCompleted ? 'round' : 'click');
       }
     }
@@ -1665,7 +1848,7 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       renderControls();
       return;
     }
-    preferences = next;
+    preferences = normalizePreferencesForPattern(next, next.pattern);
     preferencesSaveFailed = !savePreferences(storage, preferences);
     if (!rotationMotionEnabled()) resetBoardRotation();
     renderAll();
@@ -1716,7 +1899,9 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
     const nextPattern = (BOARD_PATTERNS as readonly string[]).includes(patternSelect.value)
       ? (patternSelect.value as BoardPattern)
       : null;
-    if (nextPattern !== null) updatePreferences({ ...preferences, pattern: nextPattern });
+    if (nextPattern !== null) {
+      updatePreferences(normalizePreferencesForPattern(preferences, nextPattern));
+    }
   });
   for (const button of interferenceButtons) {
     button.addEventListener('click', () => {
@@ -1761,13 +1946,10 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       : null;
     if (speed !== null) {
       let next: Preferences = { ...preferences, rotationSpeed: speed };
-      if (
-        preferences.pattern === 'circle' &&
-        speed !== 'off' &&
-        preferences.rotationMode === 'off' &&
-        !preferences.reduceMotion
-      ) {
-        next = { ...next, rotationMode: 'same' };
+      if (speed === 'off') {
+        next = { ...next, rotationMode: 'off' };
+      } else if (preferences.rotationMode === 'off') {
+        next = { ...next, rotationMode: preferences.pattern === 'irregular' ? 'whole' : 'same' };
       }
       updatePreferences(next);
     }
@@ -1777,16 +1959,32 @@ export function mountSchulteGrid(container: HTMLElement, options: MountOptions =
       renderControls();
       return;
     }
-    const mode = (CIRCLE_ROTATION_MODES as readonly string[]).includes(rotationModeSelect.value)
-      ? (rotationModeSelect.value as CircleRotationMode)
-      : null;
+    const allowed: readonly RotationMode[] =
+      preferences.pattern === 'irregular' ? ['off', 'whole'] : ['off', 'same', 'reverse'];
+    const mode =
+      (ROTATION_MODES as readonly string[]).includes(rotationModeSelect.value) &&
+      (allowed as readonly string[]).includes(rotationModeSelect.value)
+        ? (rotationModeSelect.value as RotationMode)
+        : null;
     if (mode !== null) {
       let next: Preferences = { ...preferences, rotationMode: mode };
-      if (mode !== 'off' && preferences.rotationSpeed === 'off' && !preferences.reduceMotion) {
+      if (mode === 'off') {
+        next = { ...next, rotationSpeed: 'off' };
+      } else if (preferences.rotationSpeed === 'off') {
         next = { ...next, rotationSpeed: 'slow' };
       }
       updatePreferences(next);
     }
+  });
+  splitMergeSelect.addEventListener('change', () => {
+    if (isSettingsLocked()) {
+      renderControls();
+      return;
+    }
+    const level = (SPLIT_MERGE_LEVELS as readonly string[]).includes(splitMergeSelect.value)
+      ? (splitMergeSelect.value as SplitMergeLevel)
+      : null;
+    if (level !== null) updatePreferences({ ...preferences, splitMergeLevel: level });
   });
   reduceMotionCheckbox.addEventListener('change', () => {
     if (isSettingsLocked()) {

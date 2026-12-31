@@ -7,13 +7,30 @@
 
 export type BoardPattern = 'grid' | 'irregular' | 'circle';
 export type RotationSpeed = 'off' | 'slow' | 'medium' | 'fast';
-export type CircleRotationMode = 'off' | 'same' | 'reverse';
+export type RotationMode = 'off' | 'whole' | 'same' | 'reverse';
+export type CircleRotationMode = Exclude<RotationMode, 'whole'>;
 export type InterferenceLevel = 'none' | 'low' | 'medium' | 'high';
+export type SplitMergeLevel = 'off' | 'low' | 'medium' | 'high';
 
 export const BOARD_PATTERNS: readonly BoardPattern[] = ['grid', 'irregular', 'circle'];
 export const ROTATION_SPEEDS: readonly RotationSpeed[] = ['off', 'slow', 'medium', 'fast'];
+export const ROTATION_MODES: readonly RotationMode[] = ['off', 'whole', 'same', 'reverse'];
 export const CIRCLE_ROTATION_MODES: readonly CircleRotationMode[] = ['off', 'same', 'reverse'];
 export const INTERFERENCE_LEVELS: readonly InterferenceLevel[] = ['none', 'low', 'medium', 'high'];
+export const SPLIT_MERGE_LEVELS: readonly SplitMergeLevel[] = ['off', 'low', 'medium', 'high'];
+
+/** Frequency of split/merge reorganisations, measured in completed numbers. */
+export const SPLIT_MERGE_TRIGGER_EVERY: Record<Exclude<SplitMergeLevel, 'off'>, number> = {
+  low: 10,
+  medium: 8,
+  high: 5,
+};
+
+const SPLIT_MERGE_TARGET_QUADS: Record<Exclude<SplitMergeLevel, 'off'>, number> = {
+  low: 0,
+  medium: 1,
+  high: 2,
+};
 
 /** Continuous rotation speed in degrees per second. */
 export const ROTATION_DEGREES_PER_SECOND: Record<RotationSpeed, number> = {
@@ -40,6 +57,15 @@ export interface BoardCellLayout {
 export interface BoardLayout {
   pattern: BoardPattern;
   cells: BoardCellLayout[];
+}
+
+/** One orthogonal visual block in a grid board. `cells` are row-major indices. */
+export interface GridBlock {
+  row: number;
+  col: number;
+  rows: 1 | 2;
+  cols: 1 | 2;
+  cells: number[];
 }
 
 const CIRCLE_OUTER_RADIUS = 0.485;
@@ -353,6 +379,178 @@ function circleLayout(values: readonly number[], random: () => number): BoardLay
     }
   }
   return { pattern: 'circle', cells };
+}
+
+/** Stable visual block count for the split/merge interference. */
+export function gridBlockCount(size: number): number {
+  return Math.ceil((size * size) / 2);
+}
+
+function allSingleGridBlocks(size: number): GridBlock[] {
+  const blocks: GridBlock[] = [];
+  for (let index = 0; index < size * size; index += 1) {
+    blocks.push({
+      row: Math.floor(index / size),
+      col: index % size,
+      rows: 1,
+      cols: 1,
+      cells: [index],
+    });
+  }
+  return blocks;
+}
+
+function shuffle<T>(items: T[], random: () => number): T[] {
+  for (let index = items.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(random() * (index + 1));
+    const current = items[index]!;
+    items[index] = items[swap]!;
+    items[swap] = current;
+  }
+  return items;
+}
+
+function shapeSize(rows: 1 | 2, cols: 1 | 2): 1 | 2 | 4 {
+  if (rows === 2 && cols === 2) return 4;
+  if (rows === 2 || cols === 2) return 2;
+  return 1;
+}
+
+/**
+ * Tile a square grid into orthogonal blocks (1×1, 1×2, 2×1, 2×2). Every
+ * returned partition keeps the same visual block count and one cell per
+ * number. When a previous partition and pinIndex are supplied, the whole
+ * block containing that cell is preserved so a click in progress never moves.
+ * Returns null only when the pinned shape makes a valid tiling impossible.
+ */
+export function generateGridBlocks(
+  size: number,
+  level: SplitMergeLevel,
+  seed = 1,
+  previous: readonly GridBlock[] | null = null,
+  pinIndex: number | null = null,
+): GridBlock[] | null {
+  if (!Number.isInteger(size) || size < 1) return [];
+  if (level === 'off' || size === 1) return allSingleGridBlocks(Math.max(1, size));
+
+  const total = size * size;
+  const blocksTarget = gridBlockCount(size);
+  const desiredQuads = SPLIT_MERGE_TARGET_QUADS[level];
+  const odd = size % 2 === 1;
+  const maxQuads = Math.floor((blocksTarget - (odd ? 1 : 0)) / 3);
+  let quads = Math.max(0, Math.min(desiredQuads, maxQuads));
+  let singles = odd ? 2 * quads + 1 : 2 * quads;
+  let dominoes = blocksTarget - singles - quads;
+  if (dominoes < 0) return null;
+
+  const occupied = new Uint8Array(total);
+  const blocks: GridBlock[] = [];
+  let pinned: GridBlock | null = null;
+
+  if (previous !== null && pinIndex !== null && pinIndex >= 0 && pinIndex < total) {
+    const match = previous.find((block) => block.cells.includes(pinIndex)) ?? null;
+    if (match !== null) pinned = match;
+  }
+
+  if (pinned !== null) {
+    const check: GridBlock = {
+      row: pinned.row,
+      col: pinned.col,
+      rows: pinned.rows,
+      cols: pinned.cols,
+      cells: [...pinned.cells],
+    };
+    const shapeValid =
+      (check.rows === 1 || check.rows === 2) &&
+      (check.cols === 1 || check.cols === 2) &&
+      check.row >= 0 &&
+      check.col >= 0 &&
+      check.row + check.rows <= size &&
+      check.col + check.cols <= size &&
+      check.cells.length === shapeSize(check.rows, check.cols);
+    if (!shapeValid) return null;
+    for (const cell of check.cells) {
+      if (!Number.isInteger(cell) || cell < 0 || cell >= total || occupied[cell] !== 0) {
+        return null;
+      }
+      occupied[cell] = 1;
+    }
+    const kind = shapeSize(check.rows, check.cols);
+    if (kind === 4) quads -= 1;
+    else if (kind === 2) dominoes -= 1;
+    else singles -= 1;
+    if (quads < 0 || dominoes < 0 || singles < 0) return null;
+    blocks.push(check);
+  }
+
+  const random = seededRandom(hashText(`split:${size}:${level}:${seed}`));
+  const failed = new Set<string>();
+  const maxExplored = 250000;
+  let explored = 0;
+
+  function place(singlesLeft: number, dominoesLeft: number, quadsLeft: number): boolean {
+    explored += 1;
+    if (explored > maxExplored) return false;
+    const index = occupied.indexOf(0);
+    if (index === -1) {
+      return singlesLeft === 0 && dominoesLeft === 0 && quadsLeft === 0;
+    }
+    const row = Math.floor(index / size);
+    const col = index % size;
+    const key = `${singlesLeft},${dominoesLeft},${quadsLeft}:${occupied.join('')}`;
+    if (failed.has(key)) return false;
+
+    const candidates: Array<{ rows: 1 | 2; cols: 1 | 2; kind: 1 | 2 | 4 }> = [];
+    if (quadsLeft > 0 && row + 1 < size && col + 1 < size) {
+      const indices = [index, index + 1, index + size, index + size + 1];
+      if (indices.every((cell) => occupied[cell] === 0)) {
+        candidates.push({ rows: 2, cols: 2, kind: 4 });
+      }
+    }
+    if (dominoesLeft > 0 && col + 1 < size) {
+      if (occupied[index + 1] === 0) {
+        candidates.push({ rows: 1, cols: 2, kind: 2 });
+      }
+    }
+    if (dominoesLeft > 0 && row + 1 < size) {
+      if (occupied[index + size] === 0) {
+        candidates.push({ rows: 2, cols: 1, kind: 2 });
+      }
+    }
+    if (singlesLeft > 0) candidates.push({ rows: 1, cols: 1, kind: 1 });
+    shuffle(candidates, random);
+
+    for (const candidate of candidates) {
+      const cells: number[] = [];
+      for (let rowOffset = 0; rowOffset < candidate.rows; rowOffset += 1) {
+        for (let colOffset = 0; colOffset < candidate.cols; colOffset += 1) {
+          cells.push((row + rowOffset) * size + (col + colOffset));
+        }
+      }
+      for (const cell of cells) occupied[cell] = 1;
+      const nextSingles = singlesLeft - (candidate.kind === 1 ? 1 : 0);
+      const nextDominoes = dominoesLeft - (candidate.kind === 2 ? 1 : 0);
+      const nextQuads = quadsLeft - (candidate.kind === 4 ? 1 : 0);
+      blocks.push({
+        row,
+        col,
+        rows: candidate.rows,
+        cols: candidate.cols,
+        cells,
+      });
+      if (place(nextSingles, nextDominoes, nextQuads)) {
+        return true;
+      }
+      blocks.pop();
+      for (const cell of cells) occupied[cell] = 0;
+    }
+    failed.add(key);
+    return false;
+  }
+
+  const ok = place(singles, dominoes, quads);
+  if (!ok) return null;
+  return blocks.sort((a, b) => a.row - b.row || a.col - b.col);
 }
 
 /**
